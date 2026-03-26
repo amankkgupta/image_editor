@@ -22,7 +22,7 @@ class CompressorViewModel extends ChangeNotifier {
 
   List<BatchCompressionItem> _items = [];
   String? _statusMessage;
-  CompressionMode _compressionMode = CompressionMode.auto;
+  CompressionMode _compressionMode = CompressionMode.targetSize;
   String _sizeUnit = 'KB';
   double _quality = 85;
   bool _isCompressing = false;
@@ -221,53 +221,6 @@ class CompressorViewModel extends ChangeNotifier {
     _statusMessage = savedCount == 0
         ? 'Compress images first.'
         : 'Saved $savedCount compressed image(s).';
-    notifyListeners();
-  }
-
-  Future<void> replaceOriginalImage(int index) async {
-    final item = _items[index];
-    final compressedPath = item.compressedFilePath;
-    if (compressedPath == null) {
-      _statusMessage = 'Compress an image first.';
-      notifyListeners();
-      return;
-    }
-
-    final replacedPath = await _compressorService.replaceOriginalImage(
-      compressedPath: compressedPath,
-      originalPath: item.originalFile.path,
-    );
-    _items[index] = item.copyWith(
-      replacedOriginal: true,
-      savedCopyPath: replacedPath,
-    );
-    _statusMessage = 'Original deleted and compressed image saved successfully.';
-    notifyListeners();
-  }
-
-  Future<void> replaceAllOriginalImages() async {
-    var replacedCount = 0;
-    for (var index = 0; index < _items.length; index++) {
-      final item = _items[index];
-      final compressedPath = item.compressedFilePath;
-      if (compressedPath == null) {
-        continue;
-      }
-
-      final replacedPath = await _compressorService.replaceOriginalImage(
-        compressedPath: compressedPath,
-        originalPath: item.originalFile.path,
-      );
-      _items[index] = item.copyWith(
-        replacedOriginal: true,
-        savedCopyPath: replacedPath,
-      );
-      replacedCount++;
-    }
-
-    _statusMessage = replacedCount == 0
-        ? 'Compress images first.'
-        : 'Deleted $replacedCount original image(s) and saved compressed copies.';
     notifyListeners();
   }
 

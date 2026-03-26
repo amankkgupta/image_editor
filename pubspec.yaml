@@ -41,7 +41,7 @@ dependencies:
   image: ^4.5.4
   pdf: ^3.11.3
   url_launcher: ^6.3.1
-  gal: ^2.3.1
+  saver_gallery: ^4.1.0
 
 dev_dependencies:
   flutter_test:

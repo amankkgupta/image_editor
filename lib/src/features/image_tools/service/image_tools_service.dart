@@ -1,15 +1,15 @@
 import 'dart:io';
-import 'dart:ui' show Size;
-import 'dart:typed_data';
 import 'dart:math' as math;
+import 'dart:typed_data';
+import 'dart:ui' show Size;
 
-import 'package:gal/gal.dart';
 import 'package:image/image.dart' as img;
 import 'package:imageeditor/src/features/image_tools/model/crop_preset.dart';
 import 'package:imageeditor/src/features/image_tools/model/output_format.dart';
 import 'package:imageeditor/src/features/image_tools/model/processed_image_item.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:pdf/widgets.dart' as pw;
+import 'package:saver_gallery/saver_gallery.dart';
 
 class ImageToolsService {
   static const _albumName = 'Image Utils';
@@ -369,52 +369,26 @@ class ImageToolsService {
     return _saveExportedFile(sourceFile);
   }
 
-  Future<String> replaceOriginalWithProcessed({
-    required String processedPath,
-    required String originalPath,
-  }) async {
-    final processedFile = File(processedPath);
-    final originalFile = File(originalPath);
-    final savedPath = await _saveExportedFile(processedFile);
-
-    if (await originalFile.exists()) {
-      await originalFile.delete();
-    }
-
-    return savedPath;
-  }
-
-  Future<String> replaceOriginalsWithProcessed({
-    required String processedPath,
-    required List<String> originalPaths,
-  }) async {
-    final processedFile = File(processedPath);
-    final savedPath = await _saveExportedFile(processedFile);
-
-    for (final originalPath in originalPaths) {
-      final originalFile = File(originalPath);
-      if (await originalFile.exists()) {
-        await originalFile.delete();
-      }
-    }
-
-    return savedPath;
-  }
-
   Future<String> _saveExportedFile(File sourceFile) async {
-    if (_isImageFile(sourceFile.path)) {
-      final hasAccess = await Gal.hasAccess(toAlbum: true);
-      final granted = hasAccess || await Gal.requestAccess(toAlbum: true);
-      if (granted) {
-        await Gal.putImage(sourceFile.path, album: _albumName);
-        return 'Gallery / $_albumName';
+    final timestamp = DateTime.now().millisecondsSinceEpoch;
+    final fileName = sourceFile.uri.pathSegments.last;
+    final savedName = 'saved_${timestamp}_$fileName';
+
+    try {
+      final result = await SaverGallery.saveFile(
+        filePath: sourceFile.path,
+        fileName: savedName,
+        skipIfExists: false,
+      );
+      if (_saveSucceeded(result)) {
+        return 'Saved to $_albumName';
       }
+    } catch (_) {
+      // Fall back to a local folder when gallery save fails.
     }
 
     final directory = await _ensureImageUtilsFolder();
-    final timestamp = DateTime.now().millisecondsSinceEpoch;
-    final fileName = sourceFile.uri.pathSegments.last;
-    final savedPath = '${directory.path}/saved_${timestamp}_$fileName';
+    final savedPath = '${directory.path}/$savedName';
     final savedFile = await sourceFile.copy(savedPath);
     return savedFile.path;
   }
@@ -429,18 +403,22 @@ class ImageToolsService {
     return directory;
   }
 
-  bool _isImageFile(String path) {
-    final normalized = path.toLowerCase();
-    return normalized.endsWith('.jpg') ||
-        normalized.endsWith('.jpeg') ||
-        normalized.endsWith('.png') ||
-        normalized.endsWith('.gif') ||
-        normalized.endsWith('.webp');
-  }
-
   Future<img.Image?> _decodeImage(File file) async {
     final bytes = await file.readAsBytes();
     return img.decodeImage(bytes);
+  }
+
+  bool _saveSucceeded(dynamic result) {
+    if (result is Map) {
+      final successValue = result['isSuccess'] ?? result['success'];
+      if (successValue is bool) {
+        return successValue;
+      }
+      if (successValue is String) {
+        return successValue.toLowerCase() == 'true';
+      }
+    }
+    return result != null;
   }
 
   Future<Uint8List> _buildConvertedBytes({

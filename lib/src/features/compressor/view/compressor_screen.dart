@@ -215,19 +215,19 @@ class _TargetSizeStepState extends State<_TargetSizeStep> {
                             childAspectRatio: 2.4,
                             children: [
                               _ModeOptionCard(
-                                label: 'Auto',
-                                isSelected:
-                                    viewModel.compressionMode == CompressionMode.auto,
-                                onTap: () => viewModel.updateCompressionMode(
-                                  CompressionMode.auto,
-                                ),
-                              ),
-                              _ModeOptionCard(
                                 label: 'Target size',
                                 isSelected: viewModel.compressionMode ==
                                     CompressionMode.targetSize,
                                 onTap: () => viewModel.updateCompressionMode(
                                   CompressionMode.targetSize,
+                                ),
+                              ),
+                              _ModeOptionCard(
+                                label: '100% quality',
+                                isSelected:
+                                    viewModel.compressionMode == CompressionMode.auto,
+                                onTap: () => viewModel.updateCompressionMode(
+                                  CompressionMode.auto,
                                 ),
                               ),
                               _ModeOptionCard(
@@ -251,7 +251,7 @@ class _TargetSizeStepState extends State<_TargetSizeStep> {
                           const SizedBox(height: 18),
                           if (viewModel.compressionMode == CompressionMode.auto)
                             const Text(
-                              'Compress the image without quality loss',
+                              'Keep the image at full quality with the lightest processing.',
                               style: TextStyle(
                                 height: 1.5,
                                 color: Color(0xFF475569),

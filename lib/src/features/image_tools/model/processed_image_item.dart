@@ -12,7 +12,6 @@ class ProcessedImageItem {
     required this.processedSizeBytes,
     required this.outputFormat,
     this.savedCopyPath,
-    this.replacedOriginal = false,
   });
 
   final File originalFile;
@@ -24,7 +23,6 @@ class ProcessedImageItem {
   final int processedSizeBytes;
   final String outputFormat;
   final String? savedCopyPath;
-  final bool replacedOriginal;
 
   ProcessedImageItem copyWith({
     File? originalFile,
@@ -36,7 +34,6 @@ class ProcessedImageItem {
     int? processedSizeBytes,
     String? outputFormat,
     String? savedCopyPath,
-    bool? replacedOriginal,
   }) {
     return ProcessedImageItem(
       originalFile: originalFile ?? this.originalFile,
@@ -48,7 +45,6 @@ class ProcessedImageItem {
       processedSizeBytes: processedSizeBytes ?? this.processedSizeBytes,
       outputFormat: outputFormat ?? this.outputFormat,
       savedCopyPath: savedCopyPath ?? this.savedCopyPath,
-      replacedOriginal: replacedOriginal ?? this.replacedOriginal,
     );
   }
 }

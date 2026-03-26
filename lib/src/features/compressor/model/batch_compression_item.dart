@@ -9,7 +9,6 @@ class BatchCompressionItem {
     this.compressedSizeBytes,
     this.compressedFilePath,
     this.savedCopyPath,
-    this.replacedOriginal = false,
   });
 
   final File originalFile;
@@ -18,7 +17,6 @@ class BatchCompressionItem {
   final int? compressedSizeBytes;
   final String? compressedFilePath;
   final String? savedCopyPath;
-  final bool replacedOriginal;
 
   BatchCompressionItem copyWith({
     File? originalFile,
@@ -27,7 +25,6 @@ class BatchCompressionItem {
     int? compressedSizeBytes,
     String? compressedFilePath,
     String? savedCopyPath,
-    bool? replacedOriginal,
     bool clearSavedCopyPath = false,
   }) {
     return BatchCompressionItem(
@@ -39,7 +36,6 @@ class BatchCompressionItem {
       savedCopyPath: clearSavedCopyPath
           ? null
           : savedCopyPath ?? this.savedCopyPath,
-      replacedOriginal: replacedOriginal ?? this.replacedOriginal,
     );
   }
 }

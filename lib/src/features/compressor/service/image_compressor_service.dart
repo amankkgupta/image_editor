@@ -1,11 +1,11 @@
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:imageeditor/src/features/compressor/model/compression_mode.dart';
 import 'package:flutter_image_compress/flutter_image_compress.dart';
-import 'package:gal/gal.dart';
+import 'package:imageeditor/src/features/compressor/model/compression_mode.dart';
 import 'package:imageeditor/src/features/compressor/model/compression_result.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:saver_gallery/saver_gallery.dart';
 
 class ImageCompressorService {
   static const _albumName = 'Image Utils';
@@ -19,8 +19,17 @@ class ImageCompressorService {
     int? quality,
   }) async {
     final originalBytes = await imageFile.length();
+    final outputExtension = switch (mode) {
+      CompressionMode.auto => _normalizedExtension(imageFile.path),
+      CompressionMode.targetSize ||
+      CompressionMode.resolution ||
+      CompressionMode.quality => 'jpg',
+    };
     final bytes = switch (mode) {
-      CompressionMode.auto => await _cleanMetadataOnly(imageFile.path),
+      CompressionMode.auto => await _cleanMetadataOnly(
+          imageFile: imageFile,
+          originalSizeBytes: originalBytes,
+        ),
       CompressionMode.targetSize => await _compressToTargetSize(
           path: imageFile.path,
           targetBytes: targetBytes!,
@@ -40,13 +49,17 @@ class ImageCompressorService {
       return null;
     }
 
-    final savedFile = await _saveCompressedImage(bytes);
+    final savedFile = await _saveCompressedImage(
+      bytes: bytes,
+      extension: outputExtension,
+    );
 
     return CompressionResult(
       bytes: bytes,
       savedFilePath: savedFile.path,
       originalSizeBytes: originalBytes,
       compressedSizeBytes: bytes.lengthInBytes,
+      outputExtension: outputExtension,
     );
   }
 
@@ -55,35 +68,33 @@ class ImageCompressorService {
     return _saveExportedImage(sourceFile);
   }
 
-  Future<String> replaceOriginalImage({
-    required String compressedPath,
-    required String originalPath,
+  Future<File> _saveCompressedImage({
+    required Uint8List bytes,
+    required String extension,
   }) async {
-    final compressedFile = File(compressedPath);
-    final originalFile = File(originalPath);
-    final savedPath = await _saveExportedImage(compressedFile);
-
-    if (await originalFile.exists()) {
-      await originalFile.delete();
-    }
-
-    return savedPath;
-  }
-
-  Future<File> _saveCompressedImage(Uint8List bytes) async {
     final directory = await getApplicationDocumentsDirectory();
     final timestamp = DateTime.now().millisecondsSinceEpoch;
-    final path = '${directory.path}/compressed_$timestamp.jpg';
+    final path = '${directory.path}/compressed_$timestamp.$extension';
     final file = File(path);
     return file.writeAsBytes(bytes, flush: true);
   }
 
   Future<String> _saveExportedImage(File sourceFile) async {
-    final hasAccess = await Gal.hasAccess(toAlbum: true);
-    final granted = hasAccess || await Gal.requestAccess(toAlbum: true);
-    if (granted) {
-      await Gal.putImage(sourceFile.path, album: _albumName);
-      return 'Gallery / $_albumName';
+    final timestamp = DateTime.now().millisecondsSinceEpoch;
+    final extension = _normalizedExtension(sourceFile.path);
+    final fileName = 'compressed_copy_$timestamp.$extension';
+
+    try {
+      final result = await SaverGallery.saveFile(
+        filePath: sourceFile.path,
+        fileName: fileName,
+        skipIfExists: false,
+      );
+      if (_saveSucceeded(result)) {
+        return 'Saved to $_albumName';
+      }
+    } catch (_) {
+      // Fall back to a local folder when gallery save fails.
     }
 
     final directory =
@@ -93,19 +104,33 @@ class ImageCompressorService {
       await imageUtilsDirectory.create(recursive: true);
     }
 
-    final timestamp = DateTime.now().millisecondsSinceEpoch;
-    final path = '${imageUtilsDirectory.path}/compressed_copy_$timestamp.jpg';
+    final path = '${imageUtilsDirectory.path}/$fileName';
     final savedFile = await sourceFile.copy(path);
     return savedFile.path;
   }
 
-  Future<Uint8List?> _cleanMetadataOnly(String path) {
-    return FlutterImageCompress.compressWithFile(
-      path,
+  Future<Uint8List?> _cleanMetadataOnly({
+    required File imageFile,
+    required int originalSizeBytes,
+  }) async {
+    final format = _compressFormatForPath(imageFile.path);
+    final cleanedBytes = await FlutterImageCompress.compressWithFile(
+      imageFile.path,
       quality: 100,
+      format: format,
       keepExif: false,
       autoCorrectionAngle: true,
     );
+
+    if (cleanedBytes == null || cleanedBytes.isEmpty) {
+      return null;
+    }
+
+    if (cleanedBytes.lengthInBytes > originalSizeBytes) {
+      return imageFile.readAsBytes();
+    }
+
+    return cleanedBytes;
   }
 
   Future<Uint8List?> _compressToTargetSize({
@@ -176,5 +201,42 @@ class ImageCompressorService {
       keepExif: false,
       autoCorrectionAngle: true,
     );
+  }
+
+  String _normalizedExtension(String path) {
+    final fileName = path.split('/').last;
+    final dotIndex = fileName.lastIndexOf('.');
+    if (dotIndex == -1 || dotIndex == fileName.length - 1) {
+      return 'jpg';
+    }
+
+    final extension = fileName.substring(dotIndex + 1).toLowerCase();
+    return switch (extension) {
+      'jpeg' => 'jpg',
+      'jpg' || 'png' || 'webp' || 'heic' || 'heif' => extension,
+      _ => 'jpg',
+    };
+  }
+
+  CompressFormat _compressFormatForPath(String path) {
+    return switch (_normalizedExtension(path)) {
+      'png' => CompressFormat.png,
+      'heic' || 'heif' => CompressFormat.heic,
+      'webp' => CompressFormat.webp,
+      _ => CompressFormat.jpeg,
+    };
+  }
+
+  bool _saveSucceeded(dynamic result) {
+    if (result is Map) {
+      final successValue = result['isSuccess'] ?? result['success'];
+      if (successValue is bool) {
+        return successValue;
+      }
+      if (successValue is String) {
+        return successValue.toLowerCase() == 'true';
+      }
+    }
+    return result != null;
   }
 }
