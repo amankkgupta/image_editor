@@ -292,84 +292,71 @@ class _ConvertScreenState extends State<ConvertScreen> {
                 : Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Card(
-                        child: Padding(
-                          padding: const EdgeInsets.all(18),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              FilledButton.icon(
-                                onPressed: _pickImages,
-                                icon: const Icon(
-                                  Icons.add_photo_alternate_outlined,
-                                ),
-                                label: const Text('Choose images'),
-                              ),
-                              const SizedBox(height: 16),
-                              DropdownButtonFormField<OutputFormat>(
-                                initialValue: _outputFormat,
-                                decoration: const InputDecoration(
-                                  labelText: 'Convert to',
-                                ),
-                                items: OutputFormat.values
-                                    .map(
-                                      (format) => DropdownMenuItem(
-                                        value: format,
-                                        child: Text(format.label),
-                                      ),
-                                    )
-                                    .toList(),
-                                onChanged: (value) {
-                                  if (value == null) return;
-                                  setState(() => _outputFormat = value);
-                                },
-                              ),
-                              const SizedBox(height: 16),
-                              Text(
-                                '${_selectedImages.length} image(s) selected',
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w700,
-                                  color: Color(0xFF0F766E),
-                                ),
-                              ),
-                              if (_selectedImages.isNotEmpty) ...[
-                                const SizedBox(height: 14),
-                                SizedBox(
-                                  height: 220,
-                                  child: ListView.separated(
-                                    itemCount: _selectedImages.length,
-                                    separatorBuilder: (_, _) =>
-                                        const SizedBox(height: 10),
-                                    itemBuilder: (context, index) {
-                                      final image = _selectedImages[index];
-                                      return _SelectedConvertImageRow(
-                                        file: image,
-                                        onRemove: () =>
-                                            _removeSelectedImage(index),
-                                      );
-                                    },
+                      Expanded(
+                        child: Card(
+                          child: Padding(
+                            padding: const EdgeInsets.all(18),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                FilledButton.icon(
+                                  onPressed: _pickImages,
+                                  icon: const Icon(
+                                    Icons.add_photo_alternate_outlined,
                                   ),
+                                  label: const Text('Choose images'),
+                                ),
+                                const SizedBox(height: 16),
+                                DropdownButtonFormField<OutputFormat>(
+                                  initialValue: _outputFormat,
+                                  decoration: const InputDecoration(
+                                    labelText: 'Convert to',
+                                  ),
+                                  items: OutputFormat.values
+                                      .map(
+                                        (format) => DropdownMenuItem(
+                                          value: format,
+                                          child: Text(format.label),
+                                        ),
+                                      )
+                                      .toList(),
+                                  onChanged: (value) {
+                                    if (value == null) return;
+                                    setState(() => _outputFormat = value);
+                                  },
+                                ),
+                                const SizedBox(height: 16),
+                                Text(
+                                  '${_selectedImages.length} image(s) selected',
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    color: Color(0xFF0F766E),
+                                  ),
+                                ),
+                                const SizedBox(height: 14),
+                                Expanded(
+                                  child: _selectedImages.isEmpty
+                                      ? const ToolPlaceholder(
+                                          title:
+                                              'Choose images to start converting',
+                                        )
+                                      : ListView.separated(
+                                          itemCount: _selectedImages.length,
+                                          separatorBuilder: (_, _) =>
+                                              const SizedBox(height: 10),
+                                          itemBuilder: (context, index) {
+                                            final image =
+                                                _selectedImages[index];
+                                            return _SelectedConvertImageRow(
+                                              file: image,
+                                              onRemove: () =>
+                                                  _removeSelectedImage(index),
+                                            );
+                                          },
+                                        ),
                                 ),
                               ],
-                              const SizedBox(height: 16),
-                              SizedBox(
-                                width: double.infinity,
-                                child: FilledButton(
-                                  onPressed:
-                                      _isProcessing ? null : _convertImages,
-                                  child: Padding(
-                                    padding: const EdgeInsets.symmetric(
-                                      vertical: 14,
-                                    ),
-                                    child: Text(
-                                      _isProcessing
-                                          ? 'Converting...'
-                                          : 'Convert images',
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ],
+                            ),
                           ),
                         ),
                       ),
@@ -383,6 +370,23 @@ class _ConvertScreenState extends State<ConvertScreen> {
                           ),
                         ),
                       ],
+                      const SizedBox(height: 16),
+                      SizedBox(
+                        width: double.infinity,
+                        child: FilledButton(
+                          onPressed: _isProcessing ? null : _convertImages,
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              vertical: 14,
+                            ),
+                            child: Text(
+                              _isProcessing
+                                  ? 'Converting...'
+                                  : 'Convert images',
+                            ),
+                          ),
+                        ),
+                      ),
                     ],
                   ),
           ),
