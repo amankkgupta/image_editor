@@ -87,19 +87,6 @@ class _PassportSizeScreenState extends State<PassportSizeScreen> {
     });
   }
 
-  Future<void> _replaceOne() async {
-    final result = _result;
-    if (result == null) return;
-    final path = await _service.replaceOriginalWithProcessed(
-      processedPath: result.processedFilePath,
-      originalPath: result.originalFile.path,
-    );
-    setState(() {
-      _result = result.copyWith(replacedOriginal: true, savedCopyPath: path);
-      _statusMessage = 'Original deleted and passport image saved.';
-    });
-  }
-
   Future<void> _shareOne() async {
     final result = _result;
     if (result == null) return;
@@ -209,7 +196,6 @@ class _PassportSizeScreenState extends State<PassportSizeScreen> {
                       ProcessedImageRow(
                         item: _result!,
                         onSave: _saveOne,
-                        onReplace: _replaceOne,
                         onShare: _shareOne,
                       ),
                     ],

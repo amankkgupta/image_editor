@@ -480,18 +480,6 @@ class _ResultStep extends StatelessWidget {
                     ),
                     const SizedBox(width: 8),
                     Expanded(
-                      child: FilledButton.tonalIcon(
-                        onPressed: viewModel.replaceAllOriginalImages,
-                        icon: const Icon(Icons.sync_alt_outlined, size: 18),
-                        label: const Text('Replace all'),
-                        style: FilledButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(vertical: 10),
-                          visualDensity: VisualDensity.compact,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
                       child: OutlinedButton.icon(
                         onPressed: viewModel.shareAllCompressedImages,
                         icon: const Icon(Icons.share_outlined, size: 18),
@@ -534,7 +522,6 @@ class _ResultStep extends StatelessWidget {
                           formatBytes: viewModel.formatBytes,
                           onShare: () => viewModel.shareCompressedImage(index),
                           onSave: () => viewModel.saveCompressedCopy(index),
-                          onReplace: () => viewModel.replaceOriginalImage(index),
                         );
                       },
                     ),
@@ -666,14 +653,12 @@ class _CompressedImageRow extends StatelessWidget {
     required this.formatBytes,
     required this.onShare,
     required this.onSave,
-    required this.onReplace,
   });
 
   final BatchCompressionItem item;
   final String Function(int bytes) formatBytes;
   final VoidCallback onShare;
   final VoidCallback onSave;
-  final VoidCallback onReplace;
 
   @override
   Widget build(BuildContext context) {
@@ -744,18 +729,6 @@ class _CompressedImageRow extends StatelessWidget {
               ),
               const SizedBox(width: 8),
               Expanded(
-                child: FilledButton.tonalIcon(
-                  onPressed: onReplace,
-                  icon: const Icon(Icons.sync_alt_outlined, size: 18),
-                  label: const Text('Replace'),
-                  style: FilledButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(vertical: 10),
-                    visualDensity: VisualDensity.compact,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
                 child: OutlinedButton.icon(
                   onPressed: onShare,
                   icon: const Icon(Icons.share_outlined, size: 18),
@@ -772,16 +745,6 @@ class _CompressedImageRow extends StatelessWidget {
             const SizedBox(height: 8),
             Text(
               'Saved to: ${item.savedCopyPath!}',
-              style: const TextStyle(
-                color: Color(0xFF0F766E),
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ],
-          if (item.replacedOriginal) ...[
-            const SizedBox(height: 8),
-            const Text(
-              'Original file deleted and compressed copy saved.',
               style: TextStyle(
                 color: Color(0xFF0F766E),
                 fontWeight: FontWeight.w600,

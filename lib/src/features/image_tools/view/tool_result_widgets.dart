@@ -31,13 +31,11 @@ class ProcessedImageRow extends StatelessWidget {
     super.key,
     required this.item,
     required this.onSave,
-    required this.onReplace,
     required this.onShare,
   });
 
   final ProcessedImageItem item;
   final VoidCallback onSave;
-  final VoidCallback onReplace;
   final VoidCallback onShare;
 
   @override
@@ -128,21 +126,6 @@ class ProcessedImageRow extends StatelessWidget {
               ),
               const SizedBox(width: 8),
               Expanded(
-                child: FilledButton.tonalIcon(
-                  onPressed: onReplace,
-                  icon: const Icon(Icons.sync_alt_outlined, size: 18),
-                  label: const Text('Replace'),
-                  style: FilledButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 12,
-                    ),
-                    minimumSize: const Size(double.infinity, 44),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
                 child: OutlinedButton.icon(
                   onPressed: onShare,
                   icon: const Icon(Icons.share_outlined, size: 18),
@@ -163,16 +146,6 @@ class ProcessedImageRow extends StatelessWidget {
             Text(
               'Saved to: ${item.savedCopyPath!}',
               style: const TextStyle(
-                color: Color(0xFF0F766E),
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ],
-          if (item.replacedOriginal) ...[
-            const SizedBox(height: 8),
-            const Text(
-              'Original file deleted and processed copy saved.',
-              style: TextStyle(
                 color: Color(0xFF0F766E),
                 fontWeight: FontWeight.w600,
               ),

@@ -3,10 +3,13 @@ import 'dart:typed_data';
 
 import 'package:imageeditor/src/features/compressor/model/compression_mode.dart';
 import 'package:flutter_image_compress/flutter_image_compress.dart';
+import 'package:gal/gal.dart';
 import 'package:imageeditor/src/features/compressor/model/compression_result.dart';
 import 'package:path_provider/path_provider.dart';
 
 class ImageCompressorService {
+  static const _albumName = 'Image Utils';
+
   Future<CompressionResult?> compressImage({
     required File imageFile,
     required CompressionMode mode,
@@ -49,12 +52,7 @@ class ImageCompressorService {
 
   Future<String> saveCompressedCopy(String sourcePath) async {
     final sourceFile = File(sourcePath);
-    final directory =
-        await getDownloadsDirectory() ?? await getApplicationDocumentsDirectory();
-    final timestamp = DateTime.now().millisecondsSinceEpoch;
-    final path = '${directory.path}/compressed_copy_$timestamp.jpg';
-    final savedFile = await sourceFile.copy(path);
-    return savedFile.path;
+    return _saveExportedImage(sourceFile);
   }
 
   Future<String> replaceOriginalImage({
@@ -63,18 +61,13 @@ class ImageCompressorService {
   }) async {
     final compressedFile = File(compressedPath);
     final originalFile = File(originalPath);
-    final directory =
-        await getDownloadsDirectory() ?? await getApplicationDocumentsDirectory();
-    final timestamp = DateTime.now().millisecondsSinceEpoch;
-    final originalName = originalFile.uri.pathSegments.last;
-    final replacementPath = '${directory.path}/replaced_${timestamp}_$originalName';
+    final savedPath = await _saveExportedImage(compressedFile);
 
     if (await originalFile.exists()) {
       await originalFile.delete();
     }
 
-    final replacedFile = await compressedFile.copy(replacementPath);
-    return replacedFile.path;
+    return savedPath;
   }
 
   Future<File> _saveCompressedImage(Uint8List bytes) async {
@@ -83,6 +76,27 @@ class ImageCompressorService {
     final path = '${directory.path}/compressed_$timestamp.jpg';
     final file = File(path);
     return file.writeAsBytes(bytes, flush: true);
+  }
+
+  Future<String> _saveExportedImage(File sourceFile) async {
+    final hasAccess = await Gal.hasAccess(toAlbum: true);
+    final granted = hasAccess || await Gal.requestAccess(toAlbum: true);
+    if (granted) {
+      await Gal.putImage(sourceFile.path, album: _albumName);
+      return 'Gallery / $_albumName';
+    }
+
+    final directory =
+        await getDownloadsDirectory() ?? await getApplicationDocumentsDirectory();
+    final imageUtilsDirectory = Directory('${directory.path}/$_albumName');
+    if (!await imageUtilsDirectory.exists()) {
+      await imageUtilsDirectory.create(recursive: true);
+    }
+
+    final timestamp = DateTime.now().millisecondsSinceEpoch;
+    final path = '${imageUtilsDirectory.path}/compressed_copy_$timestamp.jpg';
+    final savedFile = await sourceFile.copy(path);
+    return savedFile.path;
   }
 
   Future<Uint8List?> _cleanMetadataOnly(String path) {

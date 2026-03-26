@@ -252,18 +252,6 @@ class _ResizeResultStepState extends State<_ResizeResultStep> {
     });
   }
 
-  Future<void> _replaceOne(int index) async {
-    final item = _results[index];
-    final path = await _service.replaceOriginalWithProcessed(
-      processedPath: item.processedFilePath,
-      originalPath: item.originalFile.path,
-    );
-    setState(() {
-      _results[index] = item.copyWith(replacedOriginal: true, savedCopyPath: path);
-      _statusMessage = 'Original deleted and resized image saved.';
-    });
-  }
-
   Future<void> _shareOne(int index) async {
     await Share.shareXFiles([XFile(_results[index].processedFilePath)]);
   }
@@ -274,18 +262,6 @@ class _ResizeResultStepState extends State<_ResizeResultStep> {
       _results[index] = _results[index].copyWith(savedCopyPath: path);
     }
     setState(() => _statusMessage = 'Saved all resized images.');
-  }
-
-  Future<void> _replaceAll() async {
-    for (var index = 0; index < _results.length; index++) {
-      final item = _results[index];
-      final path = await _service.replaceOriginalWithProcessed(
-        processedPath: item.processedFilePath,
-        originalPath: item.originalFile.path,
-      );
-      _results[index] = item.copyWith(replacedOriginal: true, savedCopyPath: path);
-    }
-    setState(() => _statusMessage = 'Originals deleted and resized files saved.');
   }
 
   Future<void> _shareAll() async {
@@ -313,18 +289,6 @@ class _ResizeResultStepState extends State<_ResizeResultStep> {
                     onPressed: _saveAll,
                     icon: const Icon(Icons.download_outlined, size: 18),
                     label: const Text('Save all'),
-                    style: FilledButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(vertical: 10),
-                      visualDensity: VisualDensity.compact,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: FilledButton.tonalIcon(
-                    onPressed: _replaceAll,
-                    icon: const Icon(Icons.sync_alt_outlined, size: 18),
-                    label: const Text('Replace all'),
                     style: FilledButton.styleFrom(
                       padding: const EdgeInsets.symmetric(vertical: 10),
                       visualDensity: VisualDensity.compact,
@@ -373,7 +337,6 @@ class _ResizeResultStepState extends State<_ResizeResultStep> {
                     return ProcessedImageRow(
                       item: item,
                       onSave: () => _saveOne(index),
-                      onReplace: () => _replaceOne(index),
                       onShare: () => _shareOne(index),
                     );
                   },

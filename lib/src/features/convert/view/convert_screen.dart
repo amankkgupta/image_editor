@@ -113,28 +113,6 @@ class _ConvertScreenState extends State<ConvertScreen> {
     });
   }
 
-  Future<void> _replaceOne(int index) async {
-    final item = _results[index];
-    final path = item.sourceFiles.length > 1
-        ? await _service.replaceOriginalsWithProcessed(
-            processedPath: item.processedFilePath,
-            originalPaths: item.sourceFiles.map((file) => file.path).toList(),
-          )
-        : await _service.replaceOriginalWithProcessed(
-            processedPath: item.processedFilePath,
-            originalPath: item.originalFile.path,
-          );
-    setState(() {
-      _results[index] = item.copyWith(
-        replacedOriginal: true,
-        savedCopyPath: path,
-      );
-      _statusMessage = item.sourceFiles.length > 1
-          ? 'Original images deleted and combined file saved.'
-          : 'Original deleted and converted file saved.';
-    });
-  }
-
   Future<void> _shareOne(int index) async {
     await Share.shareXFiles([XFile(_results[index].processedFilePath)]);
   }
@@ -145,27 +123,6 @@ class _ConvertScreenState extends State<ConvertScreen> {
       _results[index] = _results[index].copyWith(savedCopyPath: path);
     }
     setState(() => _statusMessage = 'Saved all converted images.');
-  }
-
-  Future<void> _replaceAll() async {
-    for (var index = 0; index < _results.length; index++) {
-      final item = _results[index];
-      final path = item.sourceFiles.length > 1
-          ? await _service.replaceOriginalsWithProcessed(
-              processedPath: item.processedFilePath,
-              originalPaths: item.sourceFiles.map((file) => file.path).toList(),
-            )
-          : await _service.replaceOriginalWithProcessed(
-              processedPath: item.processedFilePath,
-              originalPath: item.originalFile.path,
-            );
-      _results[index] = item.copyWith(replacedOriginal: true, savedCopyPath: path);
-    }
-    setState(() {
-      _statusMessage = _results.any((item) => item.sourceFiles.length > 1)
-          ? 'Original images deleted and combined files saved.'
-          : 'Originals deleted and converted files saved.';
-    });
   }
 
   Future<void> _shareAll() async {
@@ -233,21 +190,6 @@ class _ConvertScreenState extends State<ConvertScreen> {
                   ),
                   const SizedBox(width: 8),
                   Expanded(
-                    child: FilledButton.tonalIcon(
-                      onPressed: _replaceAll,
-                      icon: const Icon(Icons.sync_alt_outlined, size: 18),
-                      label: const Text('Replace all'),
-                      style: FilledButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 12,
-                        ),
-                        minimumSize: const Size(double.infinity, 44),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
                     child: OutlinedButton.icon(
                       onPressed: _shareAll,
                       icon: const Icon(Icons.share_outlined, size: 18),
@@ -281,7 +223,6 @@ class _ConvertScreenState extends State<ConvertScreen> {
                             return ProcessedImageRow(
                               item: item,
                               onSave: () => _saveOne(index),
-                              onReplace: () => _replaceOne(index),
                               onShare: () => _shareOne(index),
                             );
                           },

@@ -28,6 +28,8 @@
 	<true/>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Select images so they can be previewed and compressed.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Save edited images to your photo library in the Image Utils album.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
