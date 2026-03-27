@@ -169,8 +169,8 @@ class _RoundCornersScreenState extends State<RoundCornersScreen> {
                               Slider(
                                 value: _radiusPercent,
                                 min: 0,
-                                max: 1,
-                                divisions: 100,
+                                max: 2,
+                                divisions: 200,
                                 onChanged: (value) {
                                   setState(() => _radiusPercent = value);
                                 },

@@ -223,7 +223,7 @@ class ImageToolsService {
       return null;
     }
 
-    final clamped = radiusPercent.clamp(0.0, 1.0);
+    final clamped = radiusPercent.clamp(0.0, 2.0);
     final output = _applyRoundedCorners(
       decodedImage,
       radiusPercent: clamped,
@@ -313,7 +313,7 @@ class ImageToolsService {
     img.fill(result, color: img.ColorRgba8(0, 0, 0, 0));
 
     final maxRadius = math.min(source.width, source.height) * 0.25;
-    final radius = maxRadius * radiusPercent.clamp(0, 1);
+    final radius = maxRadius * radiusPercent.clamp(0, 2);
 
     if (radius <= 0) {
       return img.Image.from(source);
