@@ -38,6 +38,11 @@ class HomeScreen extends StatelessWidget {
                 onTap: () => _open(context, AppRoutes.convert),
               ),
               _MenuTile(
+                title: 'Image to PDF',
+                icon: Icons.picture_as_pdf_outlined,
+                onTap: () => _open(context, AppRoutes.imageToPdf),
+              ),
+              _MenuTile(
                 title: 'Crop',
                 icon: Icons.crop_outlined,
                 onTap: () => _open(context, AppRoutes.crop),
@@ -92,6 +97,15 @@ class HomeScreen extends StatelessWidget {
                         description: 'Convert image formats.',
                         icon: Icons.transform_outlined,
                         onTap: () => _open(context, AppRoutes.convert),
+                      ),
+                    ),
+                    SizedBox(
+                      width: itemWidth,
+                      child: _ToolCard(
+                        title: 'Image to PDF',
+                        description: 'Convert images into PDF.',
+                        icon: Icons.picture_as_pdf_outlined,
+                        onTap: () => _open(context, AppRoutes.imageToPdf),
                       ),
                     ),
                     SizedBox(
@@ -186,8 +200,8 @@ class _ToolCard extends StatelessWidget {
   static const _cardPadding = 18.0;
   static const _iconSize = 48.0;
   static const _iconRadius = 14.0;
-  static const _titleGap = 10.0;
   static const _rowGap = 12.0;
+  static const _textGap = 4.0;
 
   @override
   Widget build(BuildContext context) {
@@ -218,27 +232,34 @@ class _ToolCard extends StatelessWidget {
                   ),
                   const SizedBox(width: _rowGap),
                   Expanded(
-                    child: Text(
-                      title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 20,
-                        fontWeight: FontWeight.w800,
-                      ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 20,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        const SizedBox(height: _textGap),
+                        Text(
+                          description,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Color(0xFF475569),
+                            height: 1.45,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ],
-              ),
-              const SizedBox(height: _titleGap),
-              Text(
-                description,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  color: Color(0xFF475569),
-                  height: 1.45,
-                ),
               ),
             ],
           ),

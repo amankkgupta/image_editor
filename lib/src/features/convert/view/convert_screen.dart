@@ -10,7 +10,12 @@ import 'package:imageeditor/src/features/image_tools/view/tool_result_widgets.da
 import 'package:share_plus/share_plus.dart';
 
 class ConvertScreen extends StatefulWidget {
-  const ConvertScreen({super.key});
+  const ConvertScreen({
+    super.key,
+    this.initialFormat = OutputFormat.png,
+  });
+
+  final OutputFormat initialFormat;
 
   @override
   State<ConvertScreen> createState() => _ConvertScreenState();
@@ -24,10 +29,16 @@ class _ConvertScreenState extends State<ConvertScreen> {
 
   List<File> _selectedImages = [];
   List<ProcessedImageItem> _results = [];
-  OutputFormat _outputFormat = OutputFormat.png;
+  late OutputFormat _outputFormat;
   String? _statusMessage;
   bool _isProcessing = false;
   bool _showCompletedPage = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _outputFormat = widget.initialFormat;
+  }
 
   Future<void> _pickImages() async {
     final images = await _picker.pickMultiImage();

@@ -3,6 +3,7 @@ import 'package:imageeditor/src/features/compressor/view/compressor_screen.dart'
 import 'package:imageeditor/src/features/convert/view/convert_screen.dart';
 import 'package:imageeditor/src/features/crop/view/crop_screen.dart';
 import 'package:imageeditor/src/features/home/view/home_screen.dart';
+import 'package:imageeditor/src/features/image_tools/model/output_format.dart';
 import 'package:imageeditor/src/features/passport_size/view/passport_size_screen.dart';
 import 'package:imageeditor/src/features/round_corners/view/round_corners_screen.dart';
 import 'package:imageeditor/src/features/resize/view/resize_screen.dart';
@@ -12,6 +13,7 @@ class AppRoutes {
   static const home = '/';
   static const compress = '/compress';
   static const convert = '/convert';
+  static const imageToPdf = '/image-to-pdf';
   static const crop = '/crop';
   static const resize = '/resize';
   static const roundCorners = '/round-corners';
@@ -31,14 +33,54 @@ class ImageCompressorApp extends StatelessWidget {
       debugShowCheckedModeBanner: false,
       title: 'Image Utils',
       initialRoute: AppRoutes.home,
-      routes: {
-        AppRoutes.home: (_) => const HomeScreen(),
-        AppRoutes.compress: (_) => const CompressorScreen(),
-        AppRoutes.convert: (_) => const ConvertScreen(),
-        AppRoutes.crop: (_) => const CropScreen(),
-        AppRoutes.resize: (_) => const ResizeScreen(),
-        AppRoutes.roundCorners: (_) => const RoundCornersScreen(),
-        AppRoutes.passportSize: (_) => const PassportSizeScreen(),
+      onGenerateRoute: (settings) {
+        switch (settings.name) {
+          case AppRoutes.home:
+            return MaterialPageRoute<void>(
+              builder: (_) => const HomeScreen(),
+              settings: settings,
+            );
+          case AppRoutes.compress:
+            return MaterialPageRoute<void>(
+              builder: (_) => const CompressorScreen(),
+              settings: settings,
+            );
+          case AppRoutes.convert:
+            final initialFormat = settings.arguments is OutputFormat
+                ? settings.arguments as OutputFormat
+                : OutputFormat.png;
+            return MaterialPageRoute<void>(
+              builder: (_) => ConvertScreen(initialFormat: initialFormat),
+              settings: settings,
+            );
+          case AppRoutes.imageToPdf:
+            return MaterialPageRoute<void>(
+              builder: (_) =>
+                  const ConvertScreen(initialFormat: OutputFormat.pdf),
+              settings: settings,
+            );
+          case AppRoutes.crop:
+            return MaterialPageRoute<void>(
+              builder: (_) => const CropScreen(),
+              settings: settings,
+            );
+          case AppRoutes.resize:
+            return MaterialPageRoute<void>(
+              builder: (_) => const ResizeScreen(),
+              settings: settings,
+            );
+          case AppRoutes.roundCorners:
+            return MaterialPageRoute<void>(
+              builder: (_) => const RoundCornersScreen(),
+              settings: settings,
+            );
+          case AppRoutes.passportSize:
+            return MaterialPageRoute<void>(
+              builder: (_) => const PassportSizeScreen(),
+              settings: settings,
+            );
+        }
+        return null;
       },
       theme: ThemeData(
         useMaterial3: true,
