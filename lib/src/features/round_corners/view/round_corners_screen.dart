@@ -166,14 +166,24 @@ class _RoundCornersScreenState extends State<RoundCornersScreen> {
                                 ),
                               ),
                               const SizedBox(height: 10),
-                              Slider(
-                                value: _radiusPercent,
-                                min: 0,
-                                max: 2,
-                                divisions: 200,
-                                onChanged: (value) {
-                                  setState(() => _radiusPercent = value);
-                                },
+                              SizedBox(
+                                width: double.infinity,
+                                child: SliderTheme(
+                                  data: SliderTheme.of(context).copyWith(
+                                    overlayShape:
+                                        SliderComponentShape.noOverlay,
+                                  ),
+                                  child: Slider(
+                                    value: _radiusPercent,
+                                    min: 0,
+                                    max: 2,
+                                    divisions: 200,
+                                    padding: EdgeInsets.zero,
+                                    onChanged: (value) {
+                                      setState(() => _radiusPercent = value);
+                                    },
+                                  ),
+                                ),
                               ),
                             ],
                           ),

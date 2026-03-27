@@ -4,7 +4,7 @@
         android:maxSdkVersion="28" />
 
     <application
-        android:label="imageeditor"
+        android:label="ImageUtil"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <activity

@@ -141,6 +141,7 @@ class _ResizeScreenState extends State<ResizeScreen> {
                               decoration: const InputDecoration(
                                 labelText: 'Width',
                                 hintText: '1080',
+                                suffixText: 'px',
                               ),
                             ),
                           ),
@@ -155,6 +156,7 @@ class _ResizeScreenState extends State<ResizeScreen> {
                               decoration: const InputDecoration(
                                 labelText: 'Height',
                                 hintText: '1080',
+                                suffixText: 'px',
                               ),
                             ),
                           ),

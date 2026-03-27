@@ -11,7 +11,26 @@ import 'package:imageeditor/src/features/image_tools/view/tool_result_widgets.da
 import 'package:share_plus/share_plus.dart';
 
 class CropScreen extends StatefulWidget {
-  const CropScreen({super.key});
+  const CropScreen({
+    super.key,
+    this.initialPreset = CropPreset.square,
+    this.screenTitle = 'Crop',
+    this.completedTitle = 'Cropped Image',
+    this.description = 'Crop a single image with draggable corners.',
+    this.emptyTitle = 'Choose one image to start cropping',
+    this.actionLabel = 'Crop image',
+    this.processingLabel = 'Cropping...',
+    this.successMessage = 'Crop complete.',
+  });
+
+  final CropPreset initialPreset;
+  final String screenTitle;
+  final String completedTitle;
+  final String description;
+  final String emptyTitle;
+  final String actionLabel;
+  final String processingLabel;
+  final String successMessage;
 
   @override
   State<CropScreen> createState() => _CropScreenState();
@@ -25,11 +44,17 @@ class _CropScreenState extends State<CropScreen> {
   Size? _imageSize;
   Rect? _cropRect;
   Rect? _imageFrame;
-  CropPreset _preset = CropPreset.square;
+  late CropPreset _preset;
   ProcessedImageItem? _result;
   String? _statusMessage;
   bool _isProcessing = false;
   bool _showCompletedPage = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _preset = widget.initialPreset;
+  }
 
   Future<void> _pickImage() async {
     final image = await _picker.pickImage(source: ImageSource.gallery);
@@ -90,7 +115,7 @@ class _CropScreenState extends State<CropScreen> {
     setState(() {
       _result = result;
       _isProcessing = false;
-      _statusMessage = result == null ? 'Crop failed.' : 'Crop complete.';
+      _statusMessage = result == null ? 'Crop failed.' : widget.successMessage;
       _showCompletedPage = result != null;
     });
   }
@@ -497,7 +522,9 @@ class _CropScreenState extends State<CropScreen> {
             },
             icon: const Icon(Icons.arrow_back),
           ),
-          title: Text(_showCompletedPage ? 'Cropped Image' : 'Crop'),
+          title: Text(
+            _showCompletedPage ? widget.completedTitle : widget.screenTitle,
+          ),
           actions: const [AppBarMenuButton()],
         ),
         body: SafeArea(
@@ -554,8 +581,8 @@ class _CropScreenState extends State<CropScreen> {
                                       : 'Choose another image'),
                                 ),
                                 const SizedBox(height: 14),
-                                const Text(
-                                  'Crop a single image with draggable corners.',
+                                Text(
+                                  widget.description,
                                   style: TextStyle(
                                     color: Color(0xFF475569),
                                     fontWeight: FontWeight.w500,
@@ -579,8 +606,8 @@ class _CropScreenState extends State<CropScreen> {
                       const SizedBox(height: 16),
                       Expanded(
                         child: _selectedImage == null
-                            ? const ToolPlaceholder(
-                                title: 'Choose one image to start cropping',
+                            ? ToolPlaceholder(
+                                title: widget.emptyTitle,
                               )
                             : Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -695,9 +722,11 @@ class _CropScreenState extends State<CropScreen> {
                                         padding: const EdgeInsets.symmetric(
                                           vertical: 14,
                                         ),
-                                        child: Text(_isProcessing
-                                            ? 'Cropping...'
-                                            : 'Crop image'),
+                                        child: Text(
+                                          _isProcessing
+                                              ? widget.processingLabel
+                                              : widget.actionLabel,
+                                        ),
                                       ),
                                     ),
                                   ),
@@ -772,25 +801,11 @@ class _CropOverlayPainter extends CustomPainter {
   final bool isCircular;
 
   @override
-  void paint(Canvas canvas, Size size) {
-    final overlayPaint = Paint()..color = Colors.black.withValues(alpha: 0.45);
-    final clearPath = Path()
-      ..addPath(
-        isCircular ? (Path()..addOval(cropRect)) : (Path()..addRect(cropRect)),
-        Offset.zero,
-      );
-    final overlayPath = Path()
-      ..addRect(Offset.zero & size)
-      ..addPath(clearPath, Offset.zero);
-
-    canvas.drawPath(
-      Path.combine(PathOperation.difference, overlayPath, clearPath),
-      overlayPaint,
-    );
-  }
+  void paint(Canvas canvas, Size size) {}
 
   @override
   bool shouldRepaint(covariant _CropOverlayPainter oldDelegate) {
-    return oldDelegate.cropRect != cropRect;
+    return oldDelegate.cropRect != cropRect ||
+        oldDelegate.isCircular != isCircular;
   }
 }

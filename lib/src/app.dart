@@ -3,8 +3,8 @@ import 'package:imageeditor/src/features/compressor/view/compressor_screen.dart'
 import 'package:imageeditor/src/features/convert/view/convert_screen.dart';
 import 'package:imageeditor/src/features/crop/view/crop_screen.dart';
 import 'package:imageeditor/src/features/home/view/home_screen.dart';
+import 'package:imageeditor/src/features/image_tools/model/crop_preset.dart';
 import 'package:imageeditor/src/features/image_tools/model/output_format.dart';
-import 'package:imageeditor/src/features/passport_size/view/passport_size_screen.dart';
 import 'package:imageeditor/src/features/round_corners/view/round_corners_screen.dart';
 import 'package:imageeditor/src/features/resize/view/resize_screen.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -31,7 +31,7 @@ class ImageCompressorApp extends StatelessWidget {
 
     return MaterialApp(
       debugShowCheckedModeBanner: false,
-      title: 'Image Utils',
+      title: 'ImageUtil',
       initialRoute: AppRoutes.home,
       onGenerateRoute: (settings) {
         switch (settings.name) {
@@ -76,7 +76,17 @@ class ImageCompressorApp extends StatelessWidget {
             );
           case AppRoutes.passportSize:
             return MaterialPageRoute<void>(
-              builder: (_) => const PassportSizeScreen(),
+              builder: (_) => const CropScreen(
+                initialPreset: CropPreset.passport,
+                screenTitle: 'Passport Size',
+                completedTitle: 'Passport Image',
+                description:
+                    'Use a standard 3.5 cm x 4.5 cm passport crop with draggable corners.',
+                emptyTitle: 'Choose one image to preview passport crop',
+                actionLabel: 'Generate',
+                processingLabel: 'Generating...',
+                successMessage: 'Passport image ready.',
+              ),
               settings: settings,
             );
         }

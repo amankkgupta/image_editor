@@ -248,41 +248,6 @@ class ImageToolsService {
     );
   }
 
-  Future<ProcessedImageItem?> generatePassportSize({
-    required File imageFile,
-  }) async {
-    final decodedImage = await _decodeImage(imageFile);
-    if (decodedImage == null) {
-      return null;
-    }
-
-    const passportRatio = 35 / 45;
-    final cropped = _cropToAspectRatio(decodedImage, passportRatio);
-    final resized = img.copyResize(
-      cropped,
-      width: 413,
-      height: 531,
-      interpolation: img.Interpolation.average,
-    );
-    final bytes = Uint8List.fromList(img.encodeJpg(resized, quality: 94));
-    final savedPath = await _writeProcessedFile(
-      bytes: bytes,
-      prefix: 'passport',
-      extension: 'jpg',
-    );
-
-    return ProcessedImageItem(
-      originalFile: imageFile,
-      sourceFiles: [imageFile],
-      originalSizeBytes: await imageFile.length(),
-      processedBytes: bytes,
-      previewBytes: bytes,
-      processedFilePath: savedPath,
-      processedSizeBytes: bytes.lengthInBytes,
-      outputFormat: 'JPEG',
-    );
-  }
-
   List<int> _encodeCircularCrop(img.Image cropped) {
     final size = math.min(cropped.width, cropped.height);
     final square = img.copyResizeCropSquare(cropped, size: size);
@@ -468,6 +433,7 @@ class ImageToolsService {
       CropPreset.free => source.width / source.height,
       CropPreset.square => 1.0,
       CropPreset.circle => 1.0,
+      CropPreset.passport => 35 / 45,
       CropPreset.landscape => 4 / 3,
       CropPreset.portrait => 3 / 4,
       CropPreset.widescreen => 16 / 9,
