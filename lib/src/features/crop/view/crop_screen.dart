@@ -37,6 +37,16 @@ class CropScreen extends StatefulWidget {
 }
 
 class _CropScreenState extends State<CropScreen> {
+  static const _backgroundColors = <Color>[
+    Color(0xFF000000),
+    Color(0xFFFFFFFF),
+    Color(0xFF94A3B8),
+    Color(0xFFEF4444),
+    Color(0xFF3B82F6),
+    Color(0xFF22C55E),
+    Color(0xFFF59E0B),
+  ];
+
   final _picker = ImagePicker();
   final _service = ImageToolsService();
 
@@ -49,6 +59,8 @@ class _CropScreenState extends State<CropScreen> {
   String? _statusMessage;
   bool _isProcessing = false;
   bool _showCompletedPage = false;
+  bool _fitToAspectRatio = false;
+  Color _backgroundColor = _backgroundColors.first;
 
   @override
   void initState() {
@@ -60,16 +72,25 @@ class _CropScreenState extends State<CropScreen> {
     final image = await _picker.pickImage(source: ImageSource.gallery);
     if (image == null) return;
 
-    final file = File(image.path);
-    final imageSize = await _service.getImageDimensions(file);
+    final stagedFile = await _service.stagePickedImage(File(image.path));
+    if (stagedFile == null) {
+      if (!mounted) return;
+      setState(() => _statusMessage = 'Unable to load that image.');
+      return;
+    }
+
+    final imageSize = await _service.getImageDimensions(stagedFile);
     if (imageSize == null) {
+      if (await stagedFile.exists()) {
+        await stagedFile.delete();
+      }
       if (!mounted) return;
       setState(() => _statusMessage = 'Unable to load that image.');
       return;
     }
 
     setState(() {
-      _selectedImage = file;
+      _selectedImage = stagedFile;
       _imageSize = imageSize;
       _cropRect = null;
       _imageFrame = null;
@@ -102,14 +123,24 @@ class _CropScreenState extends State<CropScreen> {
       _statusMessage = 'Cropping image...';
     });
 
-    final result = await _service.cropImageByBounds(
-      imageFile: image,
-      x: x,
-      y: y,
-      width: width,
-      height: height,
-      circular: _preset.isCircular,
-    );
+    final ProcessedImageItem? result;
+    if (_fitToAspectRatio && _preset.aspectRatio != null) {
+      result = await _service.cropImageFitToAspectRatio(
+        imageFile: image,
+        aspectRatio: _preset.aspectRatio!,
+        backgroundColor: _backgroundColor,
+        circular: _preset.isCircular,
+      );
+    } else {
+      result = await _service.cropImageByBounds(
+        imageFile: image,
+        x: x,
+        y: y,
+        width: width,
+        height: height,
+        circular: _preset.isCircular,
+      );
+    }
 
     if (!mounted) return;
     setState(() {
@@ -188,6 +219,9 @@ class _CropScreenState extends State<CropScreen> {
   void _onPresetSelected(CropPreset preset) {
     setState(() {
       _preset = preset;
+      if (preset == CropPreset.free) {
+        _fitToAspectRatio = false;
+      }
       if (_imageFrame != null) {
         _cropRect = _rectForPreset(
           frame: _imageFrame!,
@@ -196,6 +230,27 @@ class _CropScreenState extends State<CropScreen> {
         );
       }
     });
+  }
+
+  void _onFitToAspectRatioChanged(bool? value) {
+    setState(() => _fitToAspectRatio = value ?? false);
+  }
+
+  Widget _buildFitPreview() {
+    final preview = ColoredBox(
+      color: _backgroundColor,
+      child: Image.file(
+        _selectedImage!,
+        fit: BoxFit.contain,
+      ),
+    );
+
+    return Center(
+      child: AspectRatio(
+        aspectRatio: _preset.aspectRatio!,
+        child: _preset.isCircular ? ClipOval(child: preview) : preview,
+      ),
+    );
   }
 
   void _moveCropRect(Offset delta) {
@@ -630,51 +685,62 @@ class _CropScreenState extends State<CropScreen> {
 
                                             return Stack(
                                               children: [
-                                                Positioned.fromRect(
-                                                  rect: imageFrame,
-                                                  child: Image.file(
-                                                    _selectedImage!,
-                                                    fit: BoxFit.fill,
-                                                  ),
-                                                ),
-                                                Positioned.fill(
-                                                  child: IgnorePointer(
-                                                    child: CustomPaint(
-                                                      painter: _CropOverlayPainter(
-                                                        cropRect: cropRect,
-                                                        isCircular: _preset.isCircular,
-                                                      ),
+                                                if (!_fitToAspectRatio)
+                                                  Positioned.fromRect(
+                                                    rect: imageFrame,
+                                                    child: Image.file(
+                                                      _selectedImage!,
+                                                      fit: BoxFit.fill,
                                                     ),
                                                   ),
-                                                ),
-                                                Positioned.fromRect(
-                                                  rect: cropRect,
-                                                  child: GestureDetector(
-                                                    onPanUpdate: (details) {
-                                                      _moveCropRect(details.delta);
-                                                    },
-                                                    child: Container(
-                                                      decoration: BoxDecoration(
-                                                        border: Border.all(
-                                                          color: Colors.white,
-                                                          width: 2,
+                                                if (_fitToAspectRatio &&
+                                                    _preset.aspectRatio != null)
+                                                  Positioned.fill(
+                                                    child: _buildFitPreview(),
+                                                  ),
+                                                if (!_fitToAspectRatio) ...[
+                                                  Positioned.fill(
+                                                    child: IgnorePointer(
+                                                      child: CustomPaint(
+                                                        painter: _CropOverlayPainter(
+                                                          cropRect: cropRect,
+                                                          isCircular: _preset.isCircular,
                                                         ),
-                                                        shape: _preset.isCircular
-                                                            ? BoxShape.circle
-                                                            : BoxShape.rectangle,
                                                       ),
                                                     ),
                                                   ),
-                                                ),
-                                                ..._CropHandle.values.map(
-                                                  (handle) => _CropHandleWidget(
-                                                    handle: handle,
+                                                  Positioned.fromRect(
                                                     rect: cropRect,
-                                                    onPanUpdate: (details) {
-                                                      _resizeCropRect(handle, details.delta);
-                                                    },
+                                                    child: GestureDetector(
+                                                      onPanUpdate: (details) {
+                                                        _moveCropRect(details.delta);
+                                                      },
+                                                      child: Container(
+                                                        decoration: BoxDecoration(
+                                                          border: Border.all(
+                                                            color: Colors.white,
+                                                            width: 2,
+                                                          ),
+                                                          shape: _preset.isCircular
+                                                              ? BoxShape.circle
+                                                              : BoxShape.rectangle,
+                                                        ),
+                                                      ),
+                                                    ),
                                                   ),
-                                                ),
+                                                  ..._CropHandle.values.map(
+                                                    (handle) => _CropHandleWidget(
+                                                      handle: handle,
+                                                      rect: cropRect,
+                                                      onPanUpdate: (details) {
+                                                        _resizeCropRect(
+                                                          handle,
+                                                          details.delta,
+                                                        );
+                                                      },
+                                                    ),
+                                                  ),
+                                                ],
                                               ],
                                             );
                                           },
@@ -712,6 +778,68 @@ class _CropScreenState extends State<CropScreen> {
                                       },
                                     ),
                                   ),
+                                  if (_preset.aspectRatio != null) ...[
+                                    const SizedBox(height: 12),
+                                    CheckboxListTile(
+                                      contentPadding: EdgeInsets.zero,
+                                      controlAffinity:
+                                          ListTileControlAffinity.leading,
+                                      value: _fitToAspectRatio,
+                                      onChanged: _onFitToAspectRatioChanged,
+                                      title: const Text(
+                                        'Fit to aspect ratio',
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ),
+                                    if (_fitToAspectRatio) ...[
+                                      const SizedBox(height: 8),
+                                      const Text(
+                                        'Background color',
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.w700,
+                                          fontSize: 16,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 10),
+                                      SizedBox(
+                                        height: 40,
+                                        child: ListView.separated(
+                                          scrollDirection: Axis.horizontal,
+                                          itemCount: _backgroundColors.length,
+                                          separatorBuilder: (_, _) =>
+                                              const SizedBox(width: 10),
+                                          itemBuilder: (context, index) {
+                                            final color = _backgroundColors[index];
+                                            final isSelected =
+                                                color == _backgroundColor;
+                                            return GestureDetector(
+                                              onTap: () => setState(
+                                                () => _backgroundColor = color,
+                                              ),
+                                              child: Container(
+                                                width: 40,
+                                                height: 40,
+                                                decoration: BoxDecoration(
+                                                  color: color,
+                                                  shape: BoxShape.circle,
+                                                  border: Border.all(
+                                                    color: isSelected
+                                                        ? Theme.of(context)
+                                                            .colorScheme
+                                                            .primary
+                                                        : const Color(0xFFCBD5E1),
+                                                    width: isSelected ? 3 : 1.5,
+                                                  ),
+                                                ),
+                                              ),
+                                            );
+                                          },
+                                        ),
+                                      ),
+                                    ],
+                                  ],
                                   const SizedBox(height: 16),
                                   SizedBox(
                                     width: double.infinity,

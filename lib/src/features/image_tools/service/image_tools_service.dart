@@ -1,7 +1,7 @@
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
-import 'dart:ui' show Size;
+import 'dart:ui' show Color, Size;
 
 import 'package:image/image.dart' as img;
 import 'package:imageeditor/src/features/image_tools/model/crop_preset.dart';
@@ -168,6 +168,68 @@ class ImageToolsService {
     return Size(decodedImage.width.toDouble(), decodedImage.height.toDouble());
   }
 
+  Future<File?> stagePickedImage(File pickedFile) async {
+    if (!await pickedFile.exists()) {
+      return null;
+    }
+
+    final directory = await getApplicationDocumentsDirectory();
+    final timestamp = DateTime.now().millisecondsSinceEpoch;
+    final extension = _fileExtension(pickedFile.path);
+    final stagedPath = '${directory.path}/crop_pick_$timestamp.$extension';
+
+    try {
+      return await pickedFile.copy(stagedPath);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<ProcessedImageItem?> cropImageFitToAspectRatio({
+    required File imageFile,
+    required double aspectRatio,
+    required Color backgroundColor,
+    bool circular = false,
+  }) async {
+    final decodedImage = await _decodeImage(imageFile);
+    if (decodedImage == null) {
+      return null;
+    }
+
+    final outputSize = _fitOutputSize(
+      Size(decodedImage.width.toDouble(), decodedImage.height.toDouble()),
+      aspectRatio,
+    );
+    final outputWidth = outputSize.width.round().clamp(1, 10000);
+    final outputHeight = outputSize.height.round().clamp(1, 10000);
+    final fitted = _fitImageOnCanvas(
+      source: decodedImage,
+      canvasWidth: outputWidth,
+      canvasHeight: outputHeight,
+      backgroundColor: backgroundColor,
+    );
+
+    final bytes = circular
+        ? Uint8List.fromList(_encodeCircularCrop(fitted))
+        : Uint8List.fromList(img.encodeJpg(fitted, quality: 94));
+    final savedPath = await _writeProcessedFile(
+      bytes: bytes,
+      prefix: 'cropped',
+      extension: circular ? 'png' : 'jpg',
+    );
+
+    return ProcessedImageItem(
+      originalFile: imageFile,
+      sourceFiles: [imageFile],
+      originalSizeBytes: await imageFile.length(),
+      processedBytes: bytes,
+      previewBytes: bytes,
+      processedFilePath: savedPath,
+      processedSizeBytes: bytes.lengthInBytes,
+      outputFormat: circular ? 'PNG' : 'JPEG',
+    );
+  }
+
   Future<ProcessedImageItem?> cropImageByBounds({
     required File imageFile,
     required int x,
@@ -250,7 +312,9 @@ class ImageToolsService {
 
   List<int> _encodeCircularCrop(img.Image cropped) {
     final size = math.min(cropped.width, cropped.height);
-    final square = img.copyResizeCropSquare(cropped, size: size);
+    final square = cropped.width == cropped.height
+        ? cropped
+        : img.copyResizeCropSquare(cropped, size: size);
     final result = img.Image(width: size, height: size, numChannels: 4);
     img.fill(result, color: img.ColorRgba8(0, 0, 0, 0));
 
@@ -369,8 +433,26 @@ class ImageToolsService {
   }
 
   Future<img.Image?> _decodeImage(File file) async {
-    final bytes = await file.readAsBytes();
-    return img.decodeImage(bytes);
+    if (!await file.exists()) {
+      return null;
+    }
+
+    try {
+      final bytes = await file.readAsBytes();
+      return img.decodeImage(bytes);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  String _fileExtension(String path) {
+    final segments = path.split('.');
+    if (segments.length < 2) {
+      return 'jpg';
+    }
+
+    final extension = segments.last.toLowerCase();
+    return extension.isEmpty ? 'jpg' : extension;
   }
 
   bool _saveSucceeded(dynamic result) {
@@ -442,8 +524,60 @@ class ImageToolsService {
     return _cropToAspectRatio(source, targetRatio);
   }
 
-  img.Image _cropToAspectRatio(img.Image source, double targetRatio) {
+  Size _fitOutputSize(Size imageSize, double aspectRatio) {
+    final imageRatio = imageSize.width / imageSize.height;
+    if (imageRatio > aspectRatio) {
+      final height = imageSize.height.round();
+      return Size(height * aspectRatio, height.toDouble());
+    }
 
+    final width = imageSize.width.round();
+    return Size(width.toDouble(), width / aspectRatio);
+  }
+
+  img.Image _fitImageOnCanvas({
+    required img.Image source,
+    required int canvasWidth,
+    required int canvasHeight,
+    required Color backgroundColor,
+  }) {
+    final canvas = img.Image(width: canvasWidth, height: canvasHeight);
+    img.fill(
+      canvas,
+      color: img.ColorRgba8(
+        (backgroundColor.r * 255).round().clamp(0, 255),
+        (backgroundColor.g * 255).round().clamp(0, 255),
+        (backgroundColor.b * 255).round().clamp(0, 255),
+        255,
+      ),
+    );
+
+    final scale = math.min(
+      canvasWidth / source.width,
+      canvasHeight / source.height,
+    );
+    final fittedWidth = math.max(1, (source.width * scale).round());
+    final fittedHeight = math.max(1, (source.height * scale).round());
+    final resized = img.copyResize(
+      source,
+      width: fittedWidth,
+      height: fittedHeight,
+      interpolation: img.Interpolation.average,
+    );
+
+    final offsetX = ((canvasWidth - fittedWidth) / 2).round();
+    final offsetY = ((canvasHeight - fittedHeight) / 2).round();
+    img.compositeImage(
+      canvas,
+      resized,
+      dstX: offsetX,
+      dstY: offsetY,
+    );
+
+    return canvas;
+  }
+
+  img.Image _cropToAspectRatio(img.Image source, double targetRatio) {
     final sourceRatio = source.width / source.height;
     var cropWidth = source.width;
     var cropHeight = source.height;
