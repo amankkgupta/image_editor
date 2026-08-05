@@ -120,7 +120,9 @@ class _ConvertScreenState extends State<ConvertScreen> {
     final path = await _service.saveProcessedCopy(_results[index].processedFilePath);
     setState(() {
       _results[index] = _results[index].copyWith(savedCopyPath: path);
-      _statusMessage = 'Saved converted image.';
+      _statusMessage = _outputFormat == OutputFormat.pdf
+          ? 'Saved PDF.'
+          : 'Saved converted image.';
     });
   }
 
@@ -133,7 +135,11 @@ class _ConvertScreenState extends State<ConvertScreen> {
       final path = await _service.saveProcessedCopy(_results[index].processedFilePath);
       _results[index] = _results[index].copyWith(savedCopyPath: path);
     }
-    setState(() => _statusMessage = 'Saved all converted images.');
+    setState(() {
+      _statusMessage = _outputFormat == OutputFormat.pdf
+          ? 'Saved PDF.'
+          : 'Saved all converted images.';
+    });
   }
 
   Future<void> _shareAll() async {

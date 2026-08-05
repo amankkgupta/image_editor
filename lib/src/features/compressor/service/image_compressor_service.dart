@@ -2,13 +2,14 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_image_compress/flutter_image_compress.dart';
+import 'package:imageeditor/src/core/storage/public_file_saver.dart';
 import 'package:imageeditor/src/features/compressor/model/compression_mode.dart';
 import 'package:imageeditor/src/features/compressor/model/compression_result.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:saver_gallery/saver_gallery.dart';
 
 class ImageCompressorService {
-  static const _albumName = 'Image Utils';
+  static const _albumName = PublicFileSaver.albumName;
 
   Future<CompressionResult?> compressImage({
     required File imageFile,
@@ -88,25 +89,34 @@ class ImageCompressorService {
       final result = await SaverGallery.saveFile(
         filePath: sourceFile.path,
         fileName: fileName,
+        androidRelativePath: 'Pictures/$_albumName',
         skipIfExists: false,
       );
       if (_saveSucceeded(result)) {
-        return 'Saved to $_albumName';
+        return 'Saved to Pictures/$_albumName';
       }
     } catch (_) {
-      // Fall back to a local folder when gallery save fails.
+      // Fall back to public Downloads when gallery save fails.
     }
 
-    final directory =
-        await getDownloadsDirectory() ?? await getApplicationDocumentsDirectory();
-    final imageUtilsDirectory = Directory('${directory.path}/$_albumName');
-    if (!await imageUtilsDirectory.exists()) {
-      await imageUtilsDirectory.create(recursive: true);
-    }
+    try {
+      await PublicFileSaver.saveToDownloads(
+        sourceFile: sourceFile,
+        fileName: fileName,
+      );
+      return 'Saved to Downloads/$_albumName';
+    } catch (_) {
+      final directory =
+          await getDownloadsDirectory() ?? await getApplicationDocumentsDirectory();
+      final imageUtilsDirectory = Directory('${directory.path}/$_albumName');
+      if (!await imageUtilsDirectory.exists()) {
+        await imageUtilsDirectory.create(recursive: true);
+      }
 
-    final path = '${imageUtilsDirectory.path}/$fileName';
-    final savedFile = await sourceFile.copy(path);
-    return savedFile.path;
+      final path = '${imageUtilsDirectory.path}/$fileName';
+      final savedFile = await sourceFile.copy(path);
+      return savedFile.path;
+    }
   }
 
   Future<Uint8List?> _cleanMetadataOnly({

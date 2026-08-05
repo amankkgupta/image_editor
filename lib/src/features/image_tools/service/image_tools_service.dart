@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'dart:ui' show Color, Size;
 
 import 'package:image/image.dart' as img;
+import 'package:imageeditor/src/core/storage/public_file_saver.dart';
 import 'package:imageeditor/src/features/image_tools/model/crop_preset.dart';
 import 'package:imageeditor/src/features/image_tools/model/output_format.dart';
 import 'package:imageeditor/src/features/image_tools/model/processed_image_item.dart';
@@ -12,7 +13,7 @@ import 'package:pdf/widgets.dart' as pw;
 import 'package:saver_gallery/saver_gallery.dart';
 
 class ImageToolsService {
-  static const _albumName = 'Image Utils';
+  static const _albumName = PublicFileSaver.albumName;
 
   Future<ProcessedImageItem?> convertImage({
     required File imageFile,
@@ -402,24 +403,51 @@ class ImageToolsService {
     final timestamp = DateTime.now().millisecondsSinceEpoch;
     final fileName = sourceFile.uri.pathSegments.last;
     final savedName = 'saved_${timestamp}_$fileName';
+    final extension = _fileExtension(sourceFile.path);
 
-    try {
-      final result = await SaverGallery.saveFile(
-        filePath: sourceFile.path,
-        fileName: savedName,
-        skipIfExists: false,
-      );
-      if (_saveSucceeded(result)) {
-        return 'Saved to $_albumName';
+    // saver_gallery routes unknown MIME types into MediaStore Images on
+    // Android 13+, which rejects application/pdf and crashes the process.
+    if (_isGallerySavableExtension(extension)) {
+      try {
+        final result = await SaverGallery.saveFile(
+          filePath: sourceFile.path,
+          fileName: savedName,
+          androidRelativePath: 'Pictures/$_albumName',
+          skipIfExists: false,
+        );
+        if (_saveSucceeded(result)) {
+          return 'Saved to Pictures/$_albumName';
+        }
+      } catch (_) {
+        // Fall back to public Downloads when gallery save fails.
       }
-    } catch (_) {
-      // Fall back to a local folder when gallery save fails.
     }
 
-    final directory = await _ensureImageUtilsFolder();
-    final savedPath = '${directory.path}/$savedName';
-    final savedFile = await sourceFile.copy(savedPath);
-    return savedFile.path;
+    try {
+      await PublicFileSaver.saveToDownloads(
+        sourceFile: sourceFile,
+        fileName: savedName,
+      );
+      return 'Saved to Downloads/$_albumName';
+    } catch (_) {
+      final directory = await _ensureImageUtilsFolder();
+      final savedPath = '${directory.path}/$savedName';
+      final savedFile = await sourceFile.copy(savedPath);
+      return savedFile.path;
+    }
+  }
+
+  bool _isGallerySavableExtension(String extension) {
+    return const {
+      'jpg',
+      'jpeg',
+      'png',
+      'gif',
+      'webp',
+      'bmp',
+      'heic',
+      'heif',
+    }.contains(extension.toLowerCase());
   }
 
   Future<Directory> _ensureImageUtilsFolder() async {

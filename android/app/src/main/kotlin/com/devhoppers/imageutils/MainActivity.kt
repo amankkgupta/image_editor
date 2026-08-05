@@ -1,5 +1,107 @@
 package com.devhoppers.imageutils
 
+import android.content.ContentValues
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
+import java.io.File
+import java.io.FileInputStream
+import java.io.IOException
 
-class MainActivity : FlutterActivity()
+class MainActivity : FlutterActivity() {
+    private val channelName = "com.devhoppers.imageutils/files"
+
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
+            .setMethodCallHandler { call, result ->
+                if (call.method != "saveToDownloads") {
+                    result.notImplemented()
+                    return@setMethodCallHandler
+                }
+
+                val filePath = call.argument<String>("filePath")
+                val fileName = call.argument<String>("fileName")
+                val mimeType = call.argument<String>("mimeType") ?: "application/octet-stream"
+                val subDir = call.argument<String>("subDir") ?: "Image Utils"
+
+                if (filePath.isNullOrBlank() || fileName.isNullOrBlank()) {
+                    result.error("invalid_args", "filePath and fileName are required", null)
+                    return@setMethodCallHandler
+                }
+
+                try {
+                    val savedPath = saveToPublicDownloads(
+                        sourcePath = filePath,
+                        fileName = fileName,
+                        mimeType = mimeType,
+                        subDir = subDir,
+                    )
+                    result.success(savedPath)
+                } catch (error: Exception) {
+                    result.error("save_failed", error.message, null)
+                }
+            }
+    }
+
+    private fun saveToPublicDownloads(
+        sourcePath: String,
+        fileName: String,
+        mimeType: String,
+        subDir: String,
+    ): String {
+        val source = File(sourcePath)
+        if (!source.exists()) {
+            throw IOException("Source file does not exist: $sourcePath")
+        }
+
+        val relativePath = if (subDir.isBlank()) {
+            Environment.DIRECTORY_DOWNLOADS
+        } else {
+            "${Environment.DIRECTORY_DOWNLOADS}/$subDir"
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+                put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
+                put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
+            }
+
+            val resolver = applicationContext.contentResolver
+            val collection = MediaStore.Downloads.EXTERNAL_CONTENT_URI
+            val uri = resolver.insert(collection, values)
+                ?: throw IOException("Failed to create Downloads MediaStore entry")
+
+            try {
+                resolver.openOutputStream(uri)?.use { output ->
+                    FileInputStream(source).use { input -> input.copyTo(output) }
+                } ?: throw IOException("Failed to open output stream for $fileName")
+
+                values.clear()
+                values.put(MediaStore.MediaColumns.IS_PENDING, 0)
+                resolver.update(uri, values, null, null)
+            } catch (error: Exception) {
+                resolver.delete(uri, null, null)
+                throw error
+            }
+
+            return "$relativePath/$fileName"
+        }
+
+        val downloadsRoot =
+            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+        val targetDir = if (subDir.isBlank()) downloadsRoot else File(downloadsRoot, subDir)
+        if (!targetDir.exists() && !targetDir.mkdirs()) {
+            throw IOException("Unable to create directory: ${targetDir.path}")
+        }
+
+        val target = File(targetDir, fileName)
+        source.copyTo(target, overwrite = true)
+        return target.absolutePath
+    }
+}
