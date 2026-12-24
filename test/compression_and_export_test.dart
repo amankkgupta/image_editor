@@ -3,11 +3,54 @@ import 'dart:math';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_image_compress/flutter_image_compress.dart';
 import 'package:image/image.dart' as img;
+import 'package:imageeditor/src/core/storage/image_workspace.dart';
 import 'package:imageeditor/src/core/storage/public_file_saver.dart';
 import 'package:imageeditor/src/features/compressor/model/compression_mode.dart';
+import 'package:imageeditor/src/features/compressor/service/compression_quality.dart';
 import 'package:imageeditor/src/features/compressor/service/image_compressor_service.dart';
 import 'package:imageeditor/src/features/image_tools/service/image_tools_service.dart';
+
+class _FakeNativeEncoder extends FlutterImageCompressPlatform {
+  _FakeNativeEncoder(this.encode);
+
+  final List<int> Function(int quality, int width, int height) encode;
+  final requests = <(int, int, int)>[];
+
+  @override
+  Future<XFile?> compressAndGetFile(
+    String path,
+    String targetPath, {
+    int minWidth = 1920,
+    int minHeight = 1080,
+    int inSampleSize = 1,
+    int quality = 95,
+    int rotate = 0,
+    bool autoCorrectionAngle = true,
+    CompressFormat format = CompressFormat.jpeg,
+    bool keepExif = false,
+    int numberOfRetries = 5,
+  }) async {
+    requests.add((quality, minWidth, minHeight));
+    expect(keepExif, isFalse);
+    expect(autoCorrectionAngle, isTrue);
+    expect(format, CompressFormat.jpeg);
+    await File(targetPath).writeAsBytes(encode(quality, minWidth, minHeight));
+    return XFile(targetPath);
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _OversizedStage extends ImageWorkspace {
+  @override
+  Future<File> stage(File source, String prefix) async {
+    final output = await super.stage(source, prefix);
+    return output.writeAsBytes([0], mode: FileMode.append);
+  }
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -47,22 +90,174 @@ void main() {
     await directory.delete(recursive: true);
   });
 
-  test('target compression satisfies the byte limit', () async {
+  List<String> filesOnDisk() => directory
+      .listSync(recursive: true)
+      .whereType<File>()
+      .where((file) => !file.path.endsWith('/.active'))
+      .map((file) => file.path)
+      .toList();
+
+  void useNativeEncoder(_FakeNativeEncoder encoder) {
+    final previous = FlutterImageCompressPlatform.instance;
+    FlutterImageCompressPlatform.instance = encoder;
+    addTearDown(() => FlutterImageCompressPlatform.instance = previous);
+  }
+
+  test(
+    'target compression keeps full dimensions when quality 35 fits',
+    () async {
+      final result = await compressor.compressImage(
+        imageFile: source,
+        mode: CompressionMode.targetSize,
+        targetBytes: 50000,
+      );
+      expect(result, isNotNull);
+      expect(result!.keptOriginal, isFalse);
+      expect(result.originalSizeBytes, greaterThan(50000));
+      expect(result.compressedSizeBytes, lessThanOrEqualTo(50000));
+      expect(result.originalDimensions, (320, 200));
+      expect(result.outputDimensions, (320, 200));
+      expect(result.targetSizeQuality, isNotNull);
+    },
+  );
+
+  test(
+    'target compression resizes proportionally and verifies the cap',
+    () async {
+      final result = await compressor.compressImage(
+        imageFile: source,
+        mode: CompressionMode.targetSize,
+        targetBytes: 3000,
+      );
+      expect(result, isNotNull);
+      expect(result!.compressedSizeBytes, lessThanOrEqualTo(3000));
+      expect(
+        await File(result.savedFilePath).length(),
+        result.compressedSizeBytes,
+      );
+      final decoded = img.decodeJpg(
+        await File(result.savedFilePath).readAsBytes(),
+      )!;
+      expect(decoded.width / decoded.height, closeTo(320 / 200, 0.1));
+      expect(decoded.width, lessThan(320));
+      expect(result.originalDimensions, (320, 200));
+      expect(result.outputDimensions, (decoded.width, decoded.height));
+      expect(result.targetSizeQuality?.passes, isFalse);
+      expect(
+        filesOnDisk(),
+        unorderedEquals([source.path, result.savedFilePath]),
+      );
+    },
+  );
+
+  test('target compression can pass all quality checks', () async {
+    final image = img.Image(width: 64, height: 64);
+    img.fill(image, color: img.ColorRgb8(130, 130, 130));
+    final flat = await File(
+      '${directory.path}/flat.png',
+    ).writeAsBytes(img.encodePng(image, level: 0));
     final result = await compressor.compressImage(
-      imageFile: source,
+      imageFile: flat,
       mode: CompressionMode.targetSize,
-      targetBytes: 3000,
+      targetBytes: 1000,
     );
+    expect(result?.keptOriginal, isFalse);
+    expect(result?.outputDimensions, (64, 64));
+    expect(result?.targetSizeQuality?.passes, isTrue);
+  });
+
+  test(
+    'a file exactly at the cap is staged with its EXIF and bytes intact',
+    () async {
+      final image = img.Image(width: 160, height: 100);
+      image.exif.imageIfd.orientation = 6;
+      image.exif.imageIfd[0x010E] = img.IfdValueAscii(
+        'Preserve this description',
+      );
+      final bytes = img.encodeJpg(image);
+      final original = await File(
+        '${directory.path}/exif.jpeg',
+      ).writeAsBytes(bytes);
+      final encoder = _FakeNativeEncoder(
+        (_, _, _) => throw StateError('Unexpected encode'),
+      );
+      useNativeEncoder(encoder);
+
+      final result = await compressor.compressImage(
+        imageFile: original,
+        mode: CompressionMode.targetSize,
+        targetBytes: bytes.length,
+      );
+      expect(encoder.requests, isEmpty);
+      expect(result, isNotNull);
+      expect(result!.keptOriginal, isTrue);
+      expect(result.targetSizeQuality, isNull);
+      expect(result.outputExtension, 'jpeg');
+      expect(result.originalDimensions, (100, 160));
+      expect(result.outputDimensions, (100, 160));
+      expect(result.savedFilePath, isNot(original.path));
+      expect(await File(result.savedFilePath).readAsBytes(), bytes);
+    },
+  );
+
+  test('native preview verifies an otherwise unsupported exact copy', () async {
+    final original = await File(
+      '${directory.path}/native.heic',
+    ).writeAsString('Only the native decoder understands this fixture.');
+    final bytes = await original.readAsBytes();
+    final encoder = _FakeNativeEncoder(
+      (_, _, _) => img.encodeJpg(img.Image(width: 640, height: 320)),
+    );
+    useNativeEncoder(encoder);
+    final result = await compressor.compressImage(
+      imageFile: original,
+      mode: CompressionMode.targetSize,
+      targetBytes: bytes.length,
+    );
+    expect(encoder.requests, [(100, 65535, 65535)]);
     expect(result, isNotNull);
-    expect(result!.compressedSizeBytes, lessThanOrEqualTo(3000));
+    expect(result!.keptOriginal, isTrue);
+    expect(result.targetSizeQuality, isNull);
+    expect(result.outputExtension, 'heic');
+    expect(result.originalDimensions, (640, 320));
+    expect(result.outputDimensions, (640, 320));
+    expect(await File(result.savedFilePath).readAsBytes(), bytes);
     expect(
-      await File(result.savedFilePath).length(),
-      result.compressedSizeBytes,
+      filesOnDisk(),
+      unorderedEquals([source.path, original.path, result.savedFilePath]),
     );
-    final decoded = img.decodeJpg(
-      await File(result.savedFilePath).readAsBytes(),
-    )!;
-    expect(decoded.width / decoded.height, closeTo(320 / 200, 0.1));
+  });
+
+  test(
+    'an unreadable staged original and its native preview are discarded',
+    () async {
+      final original = await File(
+        '${directory.path}/unreadable.png',
+      ).writeAsString('Invalid image.');
+      useNativeEncoder(_FakeNativeEncoder((_, _, _) => [0]));
+      expect(
+        await compressor.compressImage(
+          imageFile: original,
+          mode: CompressionMode.targetSize,
+          targetBytes: 100,
+        ),
+        isNull,
+      );
+      expect(filesOnDisk(), unorderedEquals([source.path, original.path]));
+    },
+  );
+
+  test('a staged copy above the original limit is discarded', () async {
+    compressor = ImageCompressorService(workspace: _OversizedStage());
+    expect(
+      await compressor.compressImage(
+        imageFile: source,
+        mode: CompressionMode.targetSize,
+        targetBytes: await source.length(),
+      ),
+      isNull,
+    );
+    expect(filesOnDisk(), [source.path]);
   });
 
   test('impossible target returns failure without an output file', () async {
@@ -72,68 +267,145 @@ void main() {
       targetBytes: 1,
     );
     expect(result, isNull);
-    expect(
-      directory
-          .listSync(recursive: true)
-          .whereType<File>()
-          .where((file) => !file.path.endsWith('/.active'))
-          .map((file) => file.path),
-      [source.path],
-    );
+    expect(filesOnDisk(), [source.path]);
   });
 
-  test('quality mode preserves dimensions', () async {
-    final result = await compressor.compressImage(
-      imageFile: source,
-      mode: CompressionMode.quality,
-      quality: 60,
-    );
-    final decoded = img.decodeJpg(
-      await File(result!.savedFilePath).readAsBytes(),
-    )!;
-    expect((decoded.width, decoded.height), (320, 200));
-  });
+  test(
+    'smart picks the smallest passing native candidate in three attempts',
+    () async {
+      final image = img.Image(width: 64, height: 64);
+      img.fill(image, color: img.ColorRgb8(130, 130, 130));
+      final original = await File(
+        '${directory.path}/original.png',
+      ).writeAsBytes(img.encodePng(image, level: 0));
 
-  test('quality mode respects an EXIF-rotated JPEG', () async {
-    final image = img.Image(width: 100, height: 60);
-    image.exif.imageIfd.orientation = 6;
+      final matchingJpeg = img.encodeJpg(image);
+      img.fill(image, color: img.ColorRgb8(50, 50, 50));
+      final degradedJpeg = img.encodeJpg(image);
+      final candidates = {
+        80: [...matchingJpeg, ...List.filled(100, 0)],
+        65: degradedJpeg,
+        72: [...matchingJpeg, ...List.filled(50, 0)],
+      };
+      final encoder = _FakeNativeEncoder(
+        (quality, _, _) => candidates[quality]!,
+      );
+      final previous = FlutterImageCompressPlatform.instance;
+      FlutterImageCompressPlatform.instance = encoder;
+      addTearDown(() => FlutterImageCompressPlatform.instance = previous);
+
+      final result = await compressor.compressImage(
+        imageFile: original,
+        mode: CompressionMode.smart,
+      );
+      expect(encoder.requests.map((request) => request.$1), [80, 65, 72]);
+      expect(result, isNotNull);
+      expect(result!.keptOriginal, isFalse);
+      expect(result.outputDimensions, (64, 64));
+      expect(await File(result.savedFilePath).readAsBytes(), candidates[72]);
+    },
+  );
+
+  test(
+    'smart uses a proportional third attempt when savings are low',
+    () async {
+      const sourceSize = (1600, 800);
+      const resizedSize = (1280, 640);
+      List<int> grayJpeg((int, int) size) {
+        final image = img.Image(width: size.$1, height: size.$2);
+        img.fill(image, color: img.ColorRgb8(130, 130, 130));
+        return img.encodeJpg(image, quality: 80);
+      }
+
+      final originalBytes = grayJpeg(sourceSize);
+      final original = await File(
+        '${directory.path}/large.jpg',
+      ).writeAsBytes(originalBytes);
+      final resized = grayJpeg(resizedSize);
+      final encoder = _FakeNativeEncoder(
+        (_, width, height) =>
+            (width, height) == resizedSize ? resized : originalBytes,
+      );
+      final previous = FlutterImageCompressPlatform.instance;
+      FlutterImageCompressPlatform.instance = encoder;
+      addTearDown(() => FlutterImageCompressPlatform.instance = previous);
+
+      final reference = readCompressionPreview(original.path)!;
+      expect((reference.width, reference.height), (512, 256));
+      final result = await compressor.compressImage(
+        imageFile: original,
+        mode: CompressionMode.smart,
+      );
+      expect(encoder.requests, [
+        (80, 65535, 65535),
+        (65, 65535, 65535),
+        (80, 1280, 640),
+      ]);
+      expect(result?.originalDimensions, sourceSize);
+      expect(result?.outputDimensions, resizedSize);
+      expect(result!.compressedSizeBytes, resized.length);
+    },
+  );
+
+  test('smart compression saves an upright JPEG without EXIF', () async {
+    final photograph = img.Image(width: 160, height: 100);
+    for (final pixel in photograph) {
+      final shade = 30 + pixel.x + pixel.y ~/ 2;
+      pixel.setRgb(shade, shade, shade);
+    }
+    photograph.exif.imageIfd.orientation = 6;
+    photograph.exif.imageIfd[0x010E] = img.IfdValueAscii('a' * 3000);
     final rotated = await File(
       '${directory.path}/rotated.jpg',
-    ).writeAsBytes(img.encodeJpg(image));
+    ).writeAsBytes(img.encodeJpg(photograph, quality: 100));
+
     final result = await compressor.compressImage(
       imageFile: rotated,
-      mode: CompressionMode.quality,
-      quality: 70,
+      mode: CompressionMode.smart,
     );
+    expect(result, isNotNull);
+    expect(result!.keptOriginal, isFalse);
+    expect(result.compressedSizeBytes, lessThan(result.originalSizeBytes));
+    expect(result.originalDimensions, (100, 160));
+    expect(result.outputDimensions, (100, 160));
     final decoded = img.decodeJpg(
-      await File(result!.savedFilePath).readAsBytes(),
+      await File(result.savedFilePath).readAsBytes(),
     )!;
-    expect((decoded.width, decoded.height), (60, 100));
+    expect((decoded.width, decoded.height), (100, 160));
+    expect(decoded.exif.isEmpty, isTrue);
   });
 
-  test('resolution mode produces exact requested dimensions', () async {
-    final result = await compressor.compressImage(
-      imageFile: source,
-      mode: CompressionMode.resolution,
-      targetWidth: 101,
-      targetHeight: 79,
-    );
-    final decoded = img.decodeJpg(
-      await File(result!.savedFilePath).readAsBytes(),
-    )!;
-    expect((decoded.width, decoded.height), (101, 79));
-  });
+  test(
+    'smart compression retains original format and bytes when needed',
+    () async {
+      final image = img.Image(width: 8, height: 8);
+      final original = await File(
+        '${directory.path}/tiny.png',
+      ).writeAsBytes(img.encodePng(image));
+      final result = await compressor.compressImage(
+        imageFile: original,
+        mode: CompressionMode.smart,
+      );
+      expect(result, isNotNull);
+      expect(result!.keptOriginal, isTrue);
+      expect(result.outputExtension, 'png');
+      expect(result.savedFilePath, isNot(original.path));
+      expect(
+        await File(result.savedFilePath).readAsBytes(),
+        await original.readAsBytes(),
+      );
+      expect(
+        directory
+            .listSync(recursive: true)
+            .whereType<File>()
+            .where((file) => !file.path.endsWith('/.active'))
+            .map((file) => file.path),
+        unorderedEquals([source.path, original.path, result.savedFilePath]),
+      );
+    },
+  );
 
-  test('unbounded output dimensions are rejected', () async {
-    expect(
-      await compressor.compressImage(
-        imageFile: source,
-        mode: CompressionMode.resolution,
-        targetWidth: 10000,
-        targetHeight: 10000,
-      ),
-      isNull,
-    );
+  test('unbounded output dimensions are rejected by Resize', () async {
     expect(
       await ImageToolsService().resizeImage(
         imageFile: source,

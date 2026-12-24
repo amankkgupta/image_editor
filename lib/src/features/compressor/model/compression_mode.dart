@@ -1,6 +1,1 @@
-enum CompressionMode {
-  auto,
-  targetSize,
-  resolution,
-  quality,
-}
+enum CompressionMode { smart, targetSize }

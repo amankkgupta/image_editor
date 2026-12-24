@@ -111,6 +111,51 @@ class ProcessedImageRow extends StatelessWidget {
       return '${(bytes / 1024).toStringAsFixed(1)} KB';
     }
 
+    return ImageResultCard(
+      file: File(item.processedFilePath),
+      fileName: convertedFileName,
+      details: [
+        Text('Original: ${formatBytes(item.originalSizeBytes)}'),
+        Text('Processed: ${formatBytes(item.processedSizeBytes)}'),
+      ],
+      savedCopyPath: item.savedCopyPath,
+      onSave: onSave,
+      onShare: onShare,
+    );
+  }
+
+  String _buildConvertedFileName(
+    String originalPath,
+    String convertedExtension,
+  ) {
+    final fileNameParts = originalPath.split('/').last.split('.');
+    final baseName = fileNameParts.length > 1
+        ? fileNameParts.sublist(0, fileNameParts.length - 1).join('.')
+        : fileNameParts.first;
+    return '$baseName.$convertedExtension';
+  }
+}
+
+class ImageResultCard extends StatelessWidget {
+  const ImageResultCard({
+    super.key,
+    required this.file,
+    required this.fileName,
+    required this.details,
+    required this.onSave,
+    required this.onShare,
+    this.savedCopyPath,
+  });
+
+  final File file;
+  final String fileName;
+  final List<Widget> details;
+  final VoidCallback? onSave;
+  final VoidCallback? onShare;
+  final String? savedCopyPath;
+
+  @override
+  Widget build(BuildContext context) {
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
@@ -125,7 +170,7 @@ class ProcessedImageRow extends StatelessWidget {
             children: [
               ClipRRect(
                 borderRadius: BorderRadius.circular(18),
-                child: item.processedFilePath.toLowerCase().endsWith('.pdf')
+                child: file.path.toLowerCase().endsWith('.pdf')
                     ? Container(
                         width: 88,
                         height: 88,
@@ -137,12 +182,7 @@ class ProcessedImageRow extends StatelessWidget {
                           color: Color(0xFF475569),
                         ),
                       )
-                    : ImageFilePreview(
-                        File(item.processedFilePath),
-                        width: 88,
-                        height: 88,
-                        fit: BoxFit.cover,
-                      ),
+                    : ImageFilePreview(file, width: 88, height: 88),
               ),
               const SizedBox(width: 14),
               Expanded(
@@ -150,7 +190,7 @@ class ProcessedImageRow extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      convertedFileName,
+                      fileName,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
@@ -159,8 +199,7 @@ class ProcessedImageRow extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(height: 8),
-                    Text('Original: ${formatBytes(item.originalSizeBytes)}'),
-                    Text('Processed: ${formatBytes(item.processedSizeBytes)}'),
+                    ...details,
                   ],
                 ),
               ),
@@ -200,10 +239,10 @@ class ProcessedImageRow extends StatelessWidget {
               ),
             ],
           ),
-          if (item.savedCopyPath != null) ...[
+          if (savedCopyPath != null) ...[
             const SizedBox(height: 8),
             Text(
-              'Saved to: ${item.savedCopyPath!}',
+              'Saved to: ${savedCopyPath!}',
               style: const TextStyle(
                 color: Color(0xFF0F766E),
                 fontWeight: FontWeight.w600,
@@ -213,16 +252,5 @@ class ProcessedImageRow extends StatelessWidget {
         ],
       ),
     );
-  }
-
-  String _buildConvertedFileName(
-    String originalPath,
-    String convertedExtension,
-  ) {
-    final fileNameParts = originalPath.split('/').last.split('.');
-    final baseName = fileNameParts.length > 1
-        ? fileNameParts.sublist(0, fileNameParts.length - 1).join('.')
-        : fileNameParts.first;
-    return '$baseName.$convertedExtension';
   }
 }

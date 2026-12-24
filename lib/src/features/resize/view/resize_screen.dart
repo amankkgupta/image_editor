@@ -10,6 +10,7 @@ import 'package:imageeditor/src/features/image_tools/view/tool_action_state.dart
 import 'package:imageeditor/src/features/image_tools/model/processed_image_item.dart';
 import 'package:imageeditor/src/features/image_tools/service/image_tools_service.dart';
 import 'package:imageeditor/src/features/image_tools/view/tool_result_widgets.dart';
+import 'package:imageeditor/src/features/image_tools/view/tool_selection_widgets.dart';
 import 'package:share_plus/share_plus.dart';
 
 class ResizeScreen extends StatefulWidget {
@@ -219,13 +220,13 @@ class _ResizeScreenState extends State<ResizeScreen>
               const SizedBox(height: 16),
               Expanded(
                 child: _selectedImages.isEmpty
-                    ? const _EmptySelectionState()
+                    ? const EmptyImageSelection()
                     : ListView.separated(
                         itemCount: _selectedImages.length,
                         separatorBuilder: (_, _) => const SizedBox(height: 14),
                         itemBuilder: (context, index) {
                           final file = _selectedImages[index];
-                          return _SelectedImageRow(
+                          return SelectedImageRow(
                             file: file,
                             onRemove: () => _removeSelectedImage(index),
                           );
@@ -389,107 +390,6 @@ class _ResizeResultStepState extends State<_ResizeResultStep>
             ],
           ),
         ),
-      ),
-    );
-  }
-}
-
-class _EmptySelectionState extends StatelessWidget {
-  const _EmptySelectionState();
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(24),
-      decoration: BoxDecoration(
-        color: const Color(0xFFF0F9FF),
-        borderRadius: BorderRadius.circular(24),
-        border: Border.all(color: const Color(0xFFBAE6FD)),
-      ),
-      child: const Column(
-        children: [
-          Icon(Icons.collections_outlined, size: 48, color: Color(0xFF0F766E)),
-          SizedBox(height: 12),
-          Text(
-            'Your selected images will appear here',
-            style: TextStyle(
-              color: Color(0xFF155E75),
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _SelectedImageRow extends StatelessWidget {
-  const _SelectedImageRow({required this.file, required this.onRemove});
-
-  final File file;
-  final VoidCallback onRemove;
-
-  @override
-  Widget build(BuildContext context) {
-    final fileName = file.path.split('/').last;
-
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: const Color(0xFFF8FAFC),
-        borderRadius: BorderRadius.circular(20),
-      ),
-      child: Stack(
-        children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              ClipRRect(
-                borderRadius: BorderRadius.circular(16),
-                child: ImageFilePreview(
-                  file,
-                  width: 72,
-                  height: 72,
-                  fit: BoxFit.cover,
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Padding(
-                  padding: const EdgeInsets.only(right: 40),
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        fileName,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontWeight: FontWeight.w700),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ],
-          ),
-          Positioned.fill(
-            child: Align(
-              alignment: Alignment.centerRight,
-              child: IconButton(
-                onPressed: onRemove,
-                tooltip: 'Remove image',
-                icon: const Icon(Icons.close),
-                style: IconButton.styleFrom(
-                  backgroundColor: const Color(0xFFE2E8F0),
-                  foregroundColor: const Color(0xFF0F172A),
-                  minimumSize: const Size(36, 36),
-                ),
-              ),
-            ),
-          ),
-        ],
       ),
     );
   }

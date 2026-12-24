@@ -3,10 +3,8 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:imageeditor/src/core/image/image_dimensions.dart';
 import 'package:imageeditor/src/features/compressor/model/batch_compression_item.dart';
 import 'package:imageeditor/src/features/compressor/model/compression_mode.dart';
-import 'package:imageeditor/src/features/compressor/model/compression_result.dart';
 import 'package:imageeditor/src/features/compressor/service/image_compressor_service.dart';
 import 'package:share_plus/share_plus.dart';
 
@@ -24,9 +22,8 @@ class CompressorViewModel extends ChangeNotifier {
 
   List<BatchCompressionItem> _items = [];
   String? _statusMessage;
-  CompressionMode _compressionMode = CompressionMode.targetSize;
+  CompressionMode _compressionMode = CompressionMode.smart;
   String _sizeUnit = 'KB';
-  double _quality = 85;
   bool _isBusy = false;
   bool _isCompressing = false;
   bool _disposed = false;
@@ -35,17 +32,8 @@ class CompressorViewModel extends ChangeNotifier {
   String? get statusMessage => _statusMessage;
   CompressionMode get compressionMode => _compressionMode;
   String get sizeUnit => _sizeUnit;
-  double get quality => _quality;
-  String get qualityPreset {
-    final rounded = _quality.round();
-    if (rounded <= 50) return 'low';
-    if (rounded <= 80) return 'medium';
-    return 'high';
-  }
-
   bool get isBusy => _isBusy;
   bool get isCompressing => _isCompressing;
-  bool get hasSelection => _items.isNotEmpty;
   int get selectedCount => _items.length;
 
   @override
@@ -125,35 +113,7 @@ class CompressorViewModel extends ChangeNotifier {
     _notify();
   }
 
-  void updateQuality(double value) {
-    if (_isBusy || _disposed) return;
-    _quality = value;
-    _notify();
-  }
-
-  void updateQualityPreset(String value) {
-    if (_isBusy || _disposed) return;
-    switch (value) {
-      case 'low':
-        _quality = 40;
-        break;
-      case 'medium':
-        _quality = 70;
-        break;
-      case 'high':
-        _quality = 90;
-        break;
-      default:
-        return;
-    }
-    _notify();
-  }
-
-  Future<bool> compressImage({
-    required String targetSize,
-    required String width,
-    required String height,
-  }) async {
+  Future<bool> compressImage({required String targetSize}) async {
     if (_isBusy || _disposed) return false;
     if (_items.isEmpty) {
       _statusMessage = 'Select at least one image first.';
@@ -161,19 +121,12 @@ class CompressorViewModel extends ChangeNotifier {
       return false;
     }
 
-    final targetBytes = _parseTargetBytes(targetSize);
-    final targetWidth = int.tryParse(width.trim());
-    final targetHeight = int.tryParse(height.trim());
     final mode = _compressionMode;
-    final quality = _quality.round();
+    final targetBytes = mode == CompressionMode.targetSize
+        ? _parseTargetBytes(targetSize)
+        : null;
     if (mode == CompressionMode.targetSize && targetBytes == null) {
       _statusMessage = 'Enter a valid target size.';
-      _notify();
-      return false;
-    }
-    if (mode == CompressionMode.resolution &&
-        !isValidOutputSize(targetWidth, targetHeight)) {
-      _statusMessage = outputSizeHelp;
       _notify();
       return false;
     }
@@ -194,9 +147,6 @@ class CompressorViewModel extends ChangeNotifier {
           imageFile: item.originalFile,
           mode: mode,
           targetBytes: targetBytes,
-          targetWidth: targetWidth,
-          targetHeight: targetHeight,
-          quality: quality,
         );
         if (result == null) {
           _statusMessage = mode == CompressionMode.targetSize
@@ -204,7 +154,7 @@ class CompressorViewModel extends ChangeNotifier {
               : 'Compression failed for image ${index + 1}.';
           return false;
         }
-        compressedItems.add(_applyCompressionResult(item, result));
+        compressedItems.add(item.copyWith(result: result));
         if (_disposed) return false;
       }
       final previousItems = _items;
@@ -213,7 +163,7 @@ class CompressorViewModel extends ChangeNotifier {
         await _compressorService.workspace.discard(item.compressedFilePath);
       }
       if (_disposed) return false;
-      _statusMessage = 'Batch compression complete.';
+      _statusMessage = null;
       succeeded = true;
       return true;
     } catch (_) {
@@ -277,7 +227,9 @@ class CompressorViewModel extends ChangeNotifier {
       _statusMessage = 'Compress an image first.';
       return;
     }
-    await Share.shareXFiles([XFile(path)], text: 'Compressed image');
+    await SharePlus.instance.share(
+      ShareParams(files: [XFile(path)], text: 'Compressed image'),
+    );
   }, failureMessage: 'Unable to share the image. Please try again.');
 
   Future<void> shareAllCompressedImages() => _runAction(() async {
@@ -290,35 +242,38 @@ class CompressorViewModel extends ChangeNotifier {
       _statusMessage = 'Compress images first.';
       return;
     }
-    await Share.shareXFiles(files, text: 'Compressed images');
+    await SharePlus.instance.share(
+      ShareParams(files: files, text: 'Compressed images'),
+    );
   }, failureMessage: 'Unable to share images. Please try again.');
 
   String formatBytes(int bytes) {
-    if (bytes >= 1024 * 1024) {
-      return '${(bytes / (1024 * 1024)).toStringAsFixed(2)} MB';
+    final decimal = _compressionMode == CompressionMode.targetSize;
+    final unit = decimal ? 1000 : 1024;
+    if (decimal && bytes < unit) return '$bytes B';
+    if (bytes >= unit * unit) {
+      return '${(bytes / (unit * unit)).toStringAsFixed(2)} MB';
     }
-    return '${(bytes / 1024).toStringAsFixed(1)} KB';
-  }
-
-  BatchCompressionItem _applyCompressionResult(
-    BatchCompressionItem item,
-    CompressionResult result,
-  ) {
-    return item.copyWith(
-      compressedFilePath: result.savedFilePath,
-      compressedSizeBytes: result.compressedSizeBytes,
-      clearSavedCopyPath: true,
-    );
+    return '${(bytes / unit).toStringAsFixed(1)} KB';
   }
 
   int? _parseTargetBytes(String enteredSize) {
-    final parsedSize = double.tryParse(enteredSize.trim());
-    if (parsedSize == null || !parsedSize.isFinite || parsedSize <= 0) {
-      return null;
-    }
-    final bytes = parsedSize * (_sizeUnit == 'KB' ? 1024 : 1024 * 1024);
-    if (!bytes.isFinite || bytes < 1 || bytes > 0x7FFFFFFFFFFFFFFF) return null;
-    // Rounding down keeps the result at or below the user's requested limit.
-    return bytes.floor();
+    final match = RegExp(
+      r'^([0-9]*)(?:\.([0-9]*))?$',
+    ).firstMatch(enteredSize.trim());
+    if (match == null) return null;
+    final places = switch (_sizeUnit) {
+      'KB' => 3,
+      'MB' => 6,
+      _ => null,
+    };
+    if (places == null) return null;
+    // Shift the decimal point using digits so fractional bytes are truncated
+    // exactly, including for values beyond double's integer precision.
+    final fraction = (match[2] ?? '')
+        .padRight(places, '0')
+        .substring(0, places);
+    final bytes = int.tryParse('${match[1]}$fraction', radix: 10);
+    return bytes != null && bytes > 0 ? bytes : null;
   }
 }

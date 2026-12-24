@@ -1,0 +1,118 @@
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:imageeditor/src/features/image_tools/view/tool_result_widgets.dart';
+
+class EmptyImageSelection extends StatelessWidget {
+  const EmptyImageSelection({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(24),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF0F9FF),
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: const Color(0xFFBAE6FD)),
+      ),
+      child: const Column(
+        children: [
+          Icon(Icons.collections_outlined, size: 48, color: Color(0xFF0F766E)),
+          SizedBox(height: 12),
+          Text(
+            'Your selected images will appear here',
+            style: TextStyle(
+              color: Color(0xFF155E75),
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class SelectedImageRow extends StatelessWidget {
+  const SelectedImageRow({
+    super.key,
+    required this.file,
+    required this.onRemove,
+    this.subtitle,
+  });
+
+  final File file;
+  final VoidCallback? onRemove;
+  final String? subtitle;
+
+  @override
+  Widget build(BuildContext context) {
+    final fileName = file.path.split('/').last;
+
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF8FAFC),
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Stack(
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(16),
+                child: ImageFilePreview(
+                  file,
+                  width: 72,
+                  height: 72,
+                  fit: BoxFit.cover,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.only(right: 40),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        fileName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                      if (subtitle != null) ...[
+                        const SizedBox(height: 6),
+                        Text(
+                          subtitle!,
+                          style: const TextStyle(color: Color(0xFF475569)),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+          Positioned.fill(
+            child: Align(
+              alignment: Alignment.centerRight,
+              child: IconButton(
+                onPressed: onRemove,
+                tooltip: 'Remove image',
+                icon: const Icon(Icons.close),
+                style: IconButton.styleFrom(
+                  backgroundColor: const Color(0xFFE2E8F0),
+                  foregroundColor: const Color(0xFF0F172A),
+                  minimumSize: const Size(36, 36),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
