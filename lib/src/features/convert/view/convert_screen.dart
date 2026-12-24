@@ -7,8 +7,8 @@ import 'package:imageeditor/src/app.dart';
 import 'package:imageeditor/src/features/image_tools/model/output_format.dart';
 import 'package:imageeditor/src/features/image_tools/model/processed_image_item.dart';
 import 'package:imageeditor/src/features/image_tools/service/image_tools_service.dart';
-import 'package:imageeditor/src/features/image_tools/view/tool_result_widgets.dart';
 import 'package:imageeditor/src/features/image_tools/view/tool_action_state.dart';
+import 'package:imageeditor/src/features/image_tools/view/tool_result_widgets.dart';
 import 'package:share_plus/share_plus.dart';
 
 class ConvertScreen extends StatefulWidget {
@@ -27,11 +27,21 @@ class _ConvertScreenState extends State<ConvertScreen>
   final _picker = ImagePicker();
   late final _service = ImageToolsService(workspace: workspace);
 
-  List<File> _selectedImages = [];
+  final _selectedImages = <File>[];
+  final _issues = Map<File, String>.identity();
   List<ProcessedImageItem> _results = [];
   late OutputFormat _outputFormat;
+  String? _conversionMessage;
   String? _statusMessage;
-  bool _showCompletedPage = false;
+  int? _imagesProcessed;
+  bool _assemblingPdf = false;
+  bool _cancelRequested = false;
+
+  bool get _isPdf => _outputFormat == OutputFormat.pdf;
+  bool get _hasResults => _results.isNotEmpty;
+  bool get _hasUnsavedResults =>
+      _results.any((item) => item.savedCopyPath == null);
+  bool get _canContinue => mounted && !_cancelRequested;
 
   @override
   void initState() {
@@ -40,80 +50,159 @@ class _ConvertScreenState extends State<ConvertScreen>
   }
 
   Future<void> _pickImages() => runToolAction(() async {
-    final images = await _picker.pickMultiImage();
+    final images = await _picker.pickMultiImage(limit: _maxSelectionCount);
     if (!mounted || images.isEmpty) return;
-    final limitedImages = images.take(_maxSelectionCount).toList();
-    final previousResults = _results;
     setState(() {
-      _selectedImages = limitedImages.map((image) => File(image.path)).toList();
-      _results = [];
-      _showCompletedPage = false;
+      _selectedImages
+        ..clear()
+        ..addAll(
+          images.take(_maxSelectionCount).map((image) => File(image.path)),
+        );
+      _issues.clear();
       _statusMessage = images.length > _maxSelectionCount
-          ? 'Only the first 20 images were selected.'
+          ? 'Only the first $_maxSelectionCount images were selected.'
           : null;
     });
-    for (final item in previousResults) {
-      await workspace.discard(item.processedFilePath);
-    }
   }, failureMessage: 'Unable to select images. Please try again.');
 
   void _removeSelectedImage(int index) {
     if (isBusy) return;
     setState(() {
-      _selectedImages = List<File>.from(_selectedImages)..removeAt(index);
-      if (_selectedImages.isEmpty) {
-        _statusMessage = 'All selected images removed.';
-      }
-      _showCompletedPage = false;
+      _issues.remove(_selectedImages.removeAt(index));
+      _statusMessage = null;
+    });
+  }
+
+  void _reorderPages(int oldIndex, int newIndex) {
+    if (isBusy) return;
+    setState(() {
+      _selectedImages.insert(newIndex, _selectedImages.removeAt(oldIndex));
     });
   }
 
   Future<void> _convertImages() => runToolAction(() async {
-    if (_selectedImages.isEmpty) {
-      setState(() => _statusMessage = 'Select images first.');
-      return;
-    }
+    if (_selectedImages.isEmpty) return;
     final images = List<File>.of(_selectedImages);
     final format = _outputFormat;
-    setState(() => _statusMessage = null);
     final results = <ProcessedImageItem>[];
-    var failed = 0;
-    if (format == OutputFormat.pdf) {
-      final result = await _service.convertImagesToPdf(imageFiles: images);
-      if (result != null) results.add(result);
-    } else {
+    final pages = <PreparedPdfPage>[];
+    var published = false;
+    setState(() {
+      _issues.clear();
+      _imagesProcessed = 0;
+      _cancelRequested = false;
+      _statusMessage = null;
+    });
+    try {
       for (final image in images) {
-        if (!mounted) return;
+        if (!_canContinue) return;
+        String? issue;
         try {
-          final result = await _service.convertImage(
-            imageFile: image,
-            format: format,
-          );
-          if (result == null) {
-            failed++;
+          if (format == OutputFormat.pdf) {
+            pages.add(await _service.preparePdfPage(image));
           } else {
-            results.add(result);
+            final result = await _service.convertRasterImage(
+              imageFile: image,
+              format: format,
+            );
+            if (result != null) {
+              results.add(result);
+            } else {
+              issue = 'Unable to create the converted file.';
+            }
           }
-        } catch (_) {
-          failed++;
+        } on ConversionInputIssue catch (error) {
+          issue = error.message;
+        }
+        if (!_canContinue) return;
+        setState(() {
+          if (issue != null) _issues[image] = issue;
+          _imagesProcessed = _imagesProcessed! + 1;
+        });
+      }
+
+      if (pages.isNotEmpty) {
+        if (_issues.isNotEmpty && !await _confirmPartialPdf(pages.length)) {
+          return;
+        }
+        if (!_canContinue) return;
+        setState(() => _assemblingPdf = true);
+        final pdf = await _service.assemblePdf(pages);
+        if (pdf != null) results.add(pdf);
+      }
+
+      if (!_canContinue) return;
+      if (results.isEmpty) {
+        setState(() {
+          _statusMessage = 'Conversion failed. Review the selected images.';
+        });
+        return;
+      }
+      setState(() {
+        _results = results;
+        _conversionMessage = format == OutputFormat.pdf
+            ? 'PDF created with ${pages.length} ${pages.length == 1 ? 'page' : 'pages'}.'
+            : 'Converted ${results.length} ${results.length == 1 ? 'image' : 'images'}.';
+        published = true;
+      });
+    } finally {
+      for (final page in pages) {
+        await workspace.discard(page.path);
+      }
+      if (!published) {
+        for (final result in results) {
+          await workspace.discard(result.processedFilePath);
         }
       }
+      if (mounted) {
+        setState(() {
+          _imagesProcessed = null;
+          _assemblingPdf = false;
+          if (_cancelRequested) {
+            _issues.clear();
+            _statusMessage = 'Conversion cancelled.';
+          }
+        });
+      }
     }
-    if (!mounted) return;
-    setState(() {
-      _results = results;
-      _showCompletedPage = results.isNotEmpty;
-      _statusMessage = results.isEmpty
-          ? 'Conversion failed. Try another image.'
-          : format == OutputFormat.pdf
-          ? 'Created 1 PDF from ${images.length} image(s).'
-          : 'Converted ${results.length} image(s).${failed > 0 ? ' $failed failed.' : ''}';
-    });
-  }, failureMessage: 'Conversion failed. Try another image.');
+  }, failureMessage: 'Unable to finish conversion. Please try again.');
+
+  Future<bool> _confirmPartialPdf(int pageCount) async {
+    final proceed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Some pages could not be added'),
+        scrollable: true,
+        content: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Review the failed images or create the PDF with '
+              '$pageCount ${pageCount == 1 ? 'page' : 'pages'}.',
+            ),
+            const SizedBox(height: 8),
+            ..._issueDetails(),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Review selection'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Create PDF'),
+          ),
+        ],
+      ),
+    );
+    return proceed ?? false;
+  }
 
   Future<void> _saveOne(int index) => runToolAction(() async {
     final item = _results[index];
-    final path = await _service.saveProcessedCopy(item.processedFilePath);
+    if (item.savedCopyPath != null) return;
+    final path = await _saveResult(item);
     if (!mounted) return;
     setState(() {
       _results[index] = item.copyWith(savedCopyPath: path);
@@ -121,9 +210,11 @@ class _ConvertScreenState extends State<ConvertScreen>
     });
   }, failureMessage: 'Unable to save the converted file. Please try again.');
 
-  Future<void> _shareOne(int index) => runToolAction(() async {
-    await Share.shareXFiles([XFile(_results[index].processedFilePath)]);
-  }, failureMessage: 'Unable to share the converted file.');
+  Future<String> _saveResult(ProcessedImageItem item) =>
+      _service.saveProcessedCopy(
+        item.processedFilePath,
+        fileName: _fileName(File(item.processedFilePath)),
+      );
 
   Future<void> _saveAll() => runToolAction(() async {
     var saved = 0;
@@ -131,8 +222,9 @@ class _ConvertScreenState extends State<ConvertScreen>
     for (var index = 0; index < _results.length; index++) {
       if (!mounted) return;
       final item = _results[index];
+      if (item.savedCopyPath != null) continue;
       try {
-        final path = await _service.saveProcessedCopy(item.processedFilePath);
+        final path = await _saveResult(item);
         if (!mounted) return;
         _results[index] = item.copyWith(savedCopyPath: path);
         saved++;
@@ -140,286 +232,106 @@ class _ConvertScreenState extends State<ConvertScreen>
         failed++;
       }
     }
-    if (mounted) {
-      setState(
-        () => _statusMessage =
-            'Saved $saved file(s).${failed > 0 ? ' $failed failed.' : ''}',
-      );
-    }
+    if (!mounted) return;
+    setState(() {
+      _statusMessage =
+          'Saved $saved ${saved == 1 ? 'file' : 'files'}.'
+          '${failed > 0 ? ' $failed failed. Try saving again.' : ''}';
+    });
   }, failureMessage: 'Unable to save converted files.');
 
-  Future<void> _shareAll() => runToolAction(() async {
-    await Share.shareXFiles(
-      _results.map((item) => XFile(item.processedFilePath)).toList(),
-    );
-  }, failureMessage: 'Unable to share converted files.');
+  Future<void> _share(List<ProcessedImageItem> items, BuildContext origin) =>
+      runToolAction(() async {
+        final box = origin.findRenderObject() as RenderBox?;
+        await SharePlus.instance.share(
+          ShareParams(
+            files: items.map((item) => XFile(item.processedFilePath)).toList(),
+            sharePositionOrigin: box != null && box.hasSize
+                ? box.localToGlobal(Offset.zero) & box.size
+                : null,
+          ),
+        );
+      }, failureMessage: 'Unable to share converted files.');
 
-  bool _handleBack() {
-    if (isBusy) return false;
-    if (_showCompletedPage) {
-      final previousResults = _results;
-      setState(() {
-        _showCompletedPage = false;
-        _results = [];
-      });
-      for (final item in previousResults) {
-        unawaited(workspace.discard(item.processedFilePath));
-      }
-      return false;
+  void _handleBack() {
+    if (isBusy) return;
+    if (!_hasResults) {
+      Navigator.of(context).maybePop();
+      return;
     }
-    return true;
+    final previousResults = _results;
+    setState(() {
+      _results = [];
+      _conversionMessage = null;
+      _statusMessage = null;
+    });
+    for (final item in previousResults) {
+      unawaited(workspace.discard(item.processedFilePath));
+    }
   }
+
+  Iterable<Widget> _issueDetails() => _issues.entries.map(
+    (entry) => ListTile(
+      contentPadding: EdgeInsets.zero,
+      title: Text(_fileName(entry.key)),
+      subtitle: Text(entry.value),
+      dense: true,
+    ),
+  );
 
   @override
   Widget build(BuildContext context) {
     return PopScope(
-      canPop: !_showCompletedPage,
-      onPopInvokedWithResult: (didPop, result) async {
-        if (didPop) {
-          return;
-        }
-        final shouldPop = _handleBack();
-        if (shouldPop && context.mounted) {
-          Navigator.of(context).pop();
-        }
+      canPop: !isBusy && !_hasResults,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _hasResults) _handleBack();
       },
       child: Scaffold(
         appBar: AppBar(
           leading: IconButton(
-            onPressed: () {
-              final shouldPop = _handleBack();
-              if (shouldPop && context.mounted) {
-                Navigator.of(context).pop();
-              }
-            },
-            icon: const Icon(Icons.arrow_back),
+            onPressed: isBusy ? null : _handleBack,
+            icon: const BackButtonIcon(),
+            tooltip: MaterialLocalizations.of(context).backButtonTooltip,
           ),
-          title: Text(_showCompletedPage ? 'Converted Images' : 'Convert'),
+          title: Text(
+            _hasResults
+                ? (_isPdf ? 'PDF ready' : 'Converted Images')
+                : (widget.initialFormat == OutputFormat.pdf
+                      ? 'Image to PDF'
+                      : 'Convert'),
+          ),
           actions: const [AppBarMenuButton()],
         ),
-        bottomNavigationBar: !_showCompletedPage || _results.isEmpty
-            ? null
-            : SafeArea(
-                minimum: const EdgeInsets.fromLTRB(20, 8, 20, 20),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: FilledButton.icon(
-                        onPressed: isBusy ? null : _saveAll,
-                        icon: const Icon(Icons.download_outlined, size: 18),
-                        label: const Text('Save all'),
-                        style: FilledButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 12,
-                          ),
-                          minimumSize: const Size(double.infinity, 44),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: isBusy ? null : _shareAll,
-                        icon: const Icon(Icons.share_outlined, size: 18),
-                        label: const Text('Share all'),
-                        style: OutlinedButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 12,
-                          ),
-                          minimumSize: const Size(double.infinity, 44),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
+        bottomNavigationBar: _results.length > 1 ? _buildResultActions() : null,
         body: SafeArea(
           child: Padding(
             padding: const EdgeInsets.all(20),
-            child: _showCompletedPage
-                ? Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      if (_statusMessage != null) ...[
-                        Text(_statusMessage!),
-                        const SizedBox(height: 12),
-                      ],
-                      Expanded(
-                        child: ListView.separated(
-                          itemCount: _results.length,
-                          separatorBuilder: (_, _) =>
-                              const SizedBox(height: 14),
-                          itemBuilder: (context, index) {
-                            final item = _results[index];
-                            return ProcessedImageRow(
-                              item: item,
-                              onSave: isBusy ? null : () => _saveOne(index),
-                              onShare: isBusy ? null : () => _shareOne(index),
-                            );
-                          },
-                        ),
-                      ),
-                    ],
-                  )
-                : Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Expanded(
-                        child: Card(
-                          child: Padding(
-                            padding: const EdgeInsets.all(18),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                FilledButton.icon(
-                                  onPressed: isBusy ? null : _pickImages,
-                                  icon: const Icon(
-                                    Icons.add_photo_alternate_outlined,
-                                  ),
-                                  label: const Text('Choose images'),
-                                ),
-                                const SizedBox(height: 16),
-                                DropdownButtonFormField<OutputFormat>(
-                                  initialValue: _outputFormat,
-                                  decoration: const InputDecoration(
-                                    labelText: 'Convert to',
-                                  ),
-                                  items: OutputFormat.values
-                                      .map(
-                                        (format) => DropdownMenuItem(
-                                          value: format,
-                                          child: Text(format.label),
-                                        ),
-                                      )
-                                      .toList(),
-                                  onChanged: isBusy
-                                      ? null
-                                      : (value) {
-                                          if (value == null) return;
-                                          setState(() => _outputFormat = value);
-                                        },
-                                ),
-                                const SizedBox(height: 16),
-                                Text(
-                                  '${_selectedImages.length} image(s) selected',
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.w700,
-                                    color: Color(0xFF0F766E),
-                                  ),
-                                ),
-                                const SizedBox(height: 14),
-                                Expanded(
-                                  child: _selectedImages.isEmpty
-                                      ? const ToolPlaceholder(
-                                          title:
-                                              'Choose images to start converting',
-                                        )
-                                      : ListView.separated(
-                                          itemCount: _selectedImages.length,
-                                          separatorBuilder: (_, _) =>
-                                              const SizedBox(height: 10),
-                                          itemBuilder: (context, index) {
-                                            final image =
-                                                _selectedImages[index];
-                                            return _SelectedConvertImageRow(
-                                              file: image,
-                                              onRemove: () =>
-                                                  _removeSelectedImage(index),
-                                            );
-                                          },
-                                        ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-                      if (_statusMessage != null) ...[
-                        const SizedBox(height: 12),
-                        Text(
-                          _statusMessage!,
-                          style: TextStyle(
-                            color: Theme.of(context).colorScheme.primary,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ],
-                      const SizedBox(height: 16),
-                      SizedBox(
-                        width: double.infinity,
-                        child: FilledButton(
-                          onPressed: isBusy ? null : _convertImages,
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 14),
-                            child: Text(
-                              isBusy ? 'Converting...' : 'Convert images',
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
+            child: _hasResults ? _buildResults() : _buildSelection(),
           ),
         ),
       ),
     );
   }
-}
 
-class _SelectedConvertImageRow extends StatelessWidget {
-  const _SelectedConvertImageRow({required this.file, required this.onRemove});
-
-  final File file;
-  final VoidCallback onRemove;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: const Color(0xFFF8FAFC),
-        borderRadius: BorderRadius.circular(20),
-      ),
-      child: Stack(
+  Widget _buildResultActions() {
+    return SafeArea(
+      minimum: const EdgeInsets.fromLTRB(20, 8, 20, 20),
+      child: Row(
         children: [
-          Row(
-            children: [
-              ClipRRect(
-                borderRadius: BorderRadius.circular(16),
-                child: ImageFilePreview(
-                  file,
-                  width: 64,
-                  height: 64,
-                  fit: BoxFit.cover,
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Padding(
-                  padding: const EdgeInsets.only(right: 40),
-                  child: Text(
-                    file.path.split('/').last,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontWeight: FontWeight.w700),
-                  ),
-                ),
-              ),
-            ],
+          Expanded(
+            child: FilledButton.icon(
+              onPressed: isBusy || !_hasUnsavedResults ? null : _saveAll,
+              icon: const Icon(Icons.download_outlined),
+              label: const Text('Save all'),
+            ),
           ),
-          Positioned(
-            top: 0,
-            right: 0,
-            child: IconButton(
-              onPressed: onRemove,
-              tooltip: 'Remove image',
-              icon: const Icon(Icons.close),
-              style: IconButton.styleFrom(
-                backgroundColor: const Color(0xFFE2E8F0),
-                foregroundColor: const Color(0xFF0F172A),
-                minimumSize: const Size(36, 36),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Builder(
+              builder: (context) => OutlinedButton.icon(
+                onPressed: isBusy ? null : () => _share(_results, context),
+                icon: const Icon(Icons.share_outlined),
+                label: const Text('Share all'),
               ),
             ),
           ),
@@ -427,4 +339,209 @@ class _SelectedConvertImageRow extends StatelessWidget {
       ),
     );
   }
+
+  Widget _buildResults() {
+    return ListView(
+      children: [
+        if (_conversionMessage case final message?) Text(message),
+        if (_statusMessage case final message?) Text(message),
+        if (_issues.isNotEmpty)
+          ExpansionTile(
+            tilePadding: EdgeInsets.zero,
+            title: Text(
+              '${_issues.length} ${_issues.length == 1 ? 'image' : 'images'} '
+              'could not be converted',
+            ),
+            children: _issueDetails().toList(),
+          ),
+        for (var index = 0; index < _results.length; index++)
+          _buildResult(index),
+      ],
+    );
+  }
+
+  Widget _buildResult(int index) {
+    final item = _results[index];
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: Builder(
+        builder: (context) => ProcessedImageRow(
+          item: item,
+          fileName: _fileName(File(item.processedFilePath)),
+          onSave: isBusy || item.savedCopyPath != null
+              ? null
+              : () => _saveOne(index),
+          onShare: isBusy ? null : () => _share([item], context),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSelection() {
+    final total = _selectedImages.length;
+    final processed = _imagesProcessed;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Expanded(child: _buildSelectedImages()),
+        if (_statusMessage case final message?)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: Text(message),
+          ),
+        if (processed != null) ...[
+          const SizedBox(height: 12),
+          Semantics(
+            liveRegion: true,
+            child: Text(
+              _cancelRequested
+                  ? 'Cancelling…'
+                  : _assemblingPdf
+                  ? 'Writing PDF…'
+                  : '${_isPdf ? 'Preparing pages' : 'Converting'} · $processed of $total',
+            ),
+          ),
+          const SizedBox(height: 8),
+          LinearProgressIndicator(
+            value: _assemblingPdf ? null : processed / total,
+          ),
+          TextButton(
+            onPressed: _cancelRequested || _hasResults
+                ? null
+                : () => setState(() => _cancelRequested = true),
+            child: const Text('Cancel conversion'),
+          ),
+        ] else ...[
+          const SizedBox(height: 12),
+          FilledButton(
+            onPressed: isBusy || total == 0 ? null : _convertImages,
+            child: Text(_isPdf ? 'Create PDF' : 'Convert images'),
+          ),
+        ],
+      ],
+    );
+  }
+
+  void _changeFormat(OutputFormat? format) {
+    if (format == null || format == _outputFormat) return;
+    setState(() {
+      _outputFormat = format;
+      _issues.clear();
+      _statusMessage = null;
+    });
+  }
+
+  Widget _buildSelectedImages() {
+    final count = _selectedImages.length;
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: CustomScrollView(
+        slivers: [
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+            sliver: SliverToBoxAdapter(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  FilledButton.icon(
+                    onPressed: isBusy ? null : _pickImages,
+                    icon: const Icon(Icons.add_photo_alternate_outlined),
+                    label: const Text('Choose images'),
+                  ),
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<OutputFormat>(
+                    initialValue: _outputFormat,
+                    decoration: const InputDecoration(labelText: 'Convert to'),
+                    items: [
+                      for (final format in OutputFormat.values)
+                        DropdownMenuItem(
+                          value: format,
+                          child: Text(format.label),
+                        ),
+                    ],
+                    onChanged: isBusy ? null : _changeFormat,
+                  ),
+                  const SizedBox(height: 12),
+                  Text(
+                    '$count ${count == 1 ? 'image' : 'images'} selected',
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (count == 0)
+            const SliverFillRemaining(
+              hasScrollBody: false,
+              child: ToolPlaceholder(
+                title: 'Choose images to start converting',
+              ),
+            )
+          else
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+              sliver: _isPdf
+                  ? SliverReorderableList(
+                      itemCount: count,
+                      onReorderItem: _reorderPages,
+                      itemBuilder: (_, index) => _buildSelectedImage(index),
+                    )
+                  : SliverList.builder(
+                      itemCount: count,
+                      itemBuilder: (_, index) => _buildSelectedImage(index),
+                    ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSelectedImage(int index) {
+    final image = _selectedImages[index];
+    final name = _fileName(image);
+    final issue = _issues[image];
+    return Card(
+      key: ObjectKey(image),
+      color: const Color(0xFFF8FAFC),
+      child: ListTile(
+        contentPadding: const EdgeInsets.symmetric(horizontal: 8),
+        leading: SizedBox.square(
+          dimension: 48,
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(12),
+            child: ImageFilePreview(image),
+          ),
+        ),
+        title: Text(name, maxLines: 2, overflow: TextOverflow.ellipsis),
+        subtitle: _isPdf || issue != null
+            ? Text([if (_isPdf) 'Page ${index + 1}', ?issue].join('\n'))
+            : null,
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (_isPdf)
+              ReorderableDragStartListener(
+                index: index,
+                enabled: !isBusy,
+                child: Tooltip(
+                  message: 'Reorder page ${index + 1}',
+                  child: const SizedBox(
+                    width: 36,
+                    height: 48,
+                    child: Icon(Icons.drag_handle),
+                  ),
+                ),
+              ),
+            IconButton(
+              onPressed: isBusy ? null : () => _removeSelectedImage(index),
+              tooltip: 'Remove image',
+              icon: const Icon(Icons.close),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }
+
+String _fileName(File file) => file.uri.pathSegments.last;

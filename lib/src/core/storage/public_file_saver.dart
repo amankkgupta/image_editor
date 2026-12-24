@@ -15,6 +15,7 @@ class PublicFileSaver {
   static Future<String> saveCopy({
     required File sourceFile,
     required String fileName,
+    bool preserveExisting = false,
   }) async {
     if (!await sourceFile.exists()) {
       throw FileSystemException(
@@ -24,7 +25,9 @@ class PublicFileSaver {
     }
 
     final mimeType = _mimeTypeForPath(sourceFile.path);
-    if (mimeType.startsWith('image/')) {
+    final useAndroidGallery =
+        preserveExisting && Platform.isAndroid && mimeType.startsWith('image/');
+    if (mimeType.startsWith('image/') && !useAndroidGallery) {
       try {
         final result = await SaverGallery.saveFile(
           filePath: sourceFile.path,
@@ -45,14 +48,15 @@ class PublicFileSaver {
         sourceFile: sourceFile,
         fileName: fileName,
         mimeType: mimeType,
+        preserveExisting: preserveExisting,
+        useAndroidGallery: useAndroidGallery,
       );
     } catch (_) {
       final directory = await getApplicationDocumentsDirectory();
       final folder = await Directory(
         '${directory.path}/$albumName',
       ).create(recursive: true);
-      final savedFile = await sourceFile.copy('${folder.path}/$fileName');
-      return savedFile.path;
+      return _copyToFolder(sourceFile, folder, fileName, preserveExisting);
     }
   }
 
@@ -60,6 +64,8 @@ class PublicFileSaver {
     required File sourceFile,
     required String fileName,
     String? mimeType,
+    required bool preserveExisting,
+    required bool useAndroidGallery,
   }) async {
     final resolvedMime = mimeType ?? _mimeTypeForPath(sourceFile.path);
 
@@ -70,6 +76,8 @@ class PublicFileSaver {
             'fileName': fileName,
             'mimeType': resolvedMime,
             'subDir': albumName,
+            'preserveExisting': preserveExisting,
+            'useGallery': useAndroidGallery,
           });
       if (savedPath == null || savedPath.isEmpty) {
         throw StateError('Failed to save file to public storage');
@@ -78,8 +86,37 @@ class PublicFileSaver {
     }
 
     final directory = await _ensureSharedFolder();
-    final savedFile = await sourceFile.copy('${directory.path}/$fileName');
-    return savedFile.path;
+    return _copyToFolder(sourceFile, directory, fileName, preserveExisting);
+  }
+
+  static Future<String> _copyToFolder(
+    File source,
+    Directory folder,
+    String fileName,
+    bool preserveExisting,
+  ) async {
+    if (!preserveExisting) {
+      return (await source.copy('${folder.path}/$fileName')).path;
+    }
+    final dot = fileName.lastIndexOf('.');
+    final stem = dot > 0 ? fileName.substring(0, dot) : fileName;
+    final extension = dot > 0 ? fileName.substring(dot) : '';
+    for (var suffix = 1; ; suffix++) {
+      final name = suffix == 1 ? fileName : '${stem}_$suffix$extension';
+      final target = File('${folder.path}/$name');
+      try {
+        await target.create(exclusive: true);
+      } on PathExistsException {
+        continue;
+      }
+      try {
+        await source.copy(target.path);
+        return target.path;
+      } catch (_) {
+        await target.delete();
+        rethrow;
+      }
+    }
   }
 
   static Future<Directory> _ensureSharedFolder() async {

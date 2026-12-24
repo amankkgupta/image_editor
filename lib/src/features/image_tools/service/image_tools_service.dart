@@ -1,6 +1,5 @@
 import 'dart:io';
 import 'dart:math' as math;
-import 'dart:typed_data';
 import 'dart:ui' show Color, Size;
 
 import 'package:flutter/foundation.dart' show compute;
@@ -9,30 +8,46 @@ import 'package:imageeditor/src/core/image/image_dimensions.dart';
 import 'package:imageeditor/src/core/storage/image_workspace.dart';
 import 'package:imageeditor/src/core/storage/public_file_saver.dart';
 import 'package:imageeditor/src/features/image_tools/model/crop_preset.dart';
+import 'package:imageeditor/src/features/image_tools/model/edit_geometry.dart';
 import 'package:imageeditor/src/features/image_tools/model/output_format.dart';
 import 'package:imageeditor/src/features/image_tools/model/processed_image_item.dart';
+import 'package:imageeditor/src/features/image_tools/service/conversion_processing.dart';
+import 'package:imageeditor/src/features/image_tools/service/raster_editing.dart';
 import 'package:pdf/pdf.dart' show PdfJpegInfo;
-import 'package:pdf/widgets.dart' as pw;
+
+export 'conversion_processing.dart' show ConversionInputIssue, PreparedPdfPage;
+export 'raster_editing.dart' show EditSource;
 
 class ImageToolsService {
   ImageToolsService({ImageWorkspace? workspace})
     : workspace = workspace ?? ImageWorkspace();
 
   final ImageWorkspace workspace;
+  final _resizeNames = <String>{};
 
   Future<ProcessedImageItem?> convertImage({
     required File imageFile,
     required OutputFormat format,
-  }) {
-    if (format == OutputFormat.pdf) {
-      return convertImagesToPdf(imageFiles: [imageFile]);
+  }) async {
+    try {
+      return format == OutputFormat.pdf
+          ? await convertImagesToPdf(imageFiles: [imageFile])
+          : await convertRasterImage(imageFile: imageFile, format: format);
+    } on ConversionInputIssue {
+      return null;
     }
+  }
+
+  Future<ProcessedImageItem?> convertRasterImage({
+    required File imageFile,
+    required OutputFormat format,
+  }) {
     return _process(
       [imageFile],
-      prefix: 'converted',
+      prefix: _conversionPrefix([imageFile]),
       extension: format.extension,
       label: format.label,
-      run: (output) => compute(_convert, (
+      run: (output) => compute(convertRaster, (
         input: imageFile.path,
         output: output,
         format: format,
@@ -43,56 +58,83 @@ class ImageToolsService {
   Future<ProcessedImageItem?> convertImagesToPdf({
     required List<File> imageFiles,
   }) async {
-    if (imageFiles.isEmpty) return null;
-    final sources = List<File>.of(imageFiles);
+    final pages = <PreparedPdfPage>[];
+    try {
+      for (final file in imageFiles.toList()) {
+        pages.add(await preparePdfPage(file));
+      }
+      return await assemblePdf(pages);
+    } finally {
+      for (final page in pages) {
+        await workspace.discard(page.path);
+      }
+    }
+  }
+
+  Future<PreparedPdfPage> preparePdfPage(File source) async {
+    final output = await workspace.allocate('pdf_page', 'jpg');
+    try {
+      final info = await compute(preparePdfImage, (
+        input: source.path,
+        output: output.path,
+      ));
+      return (
+        source: source,
+        path: output.path,
+        width: info.width,
+        height: info.height,
+        length: info.length,
+        sourceLength: info.sourceLength,
+      );
+    } catch (_) {
+      await workspace.discard(output.path);
+      rethrow;
+    }
+  }
+
+  Future<ProcessedImageItem?> assemblePdf(List<PreparedPdfPage> pages) async {
+    if (pages.isEmpty) return null;
+    final sources = pages.map((page) => page.source).toList();
     return _process(
       sources,
-      prefix: 'converted_batch',
+      prefix: _conversionPrefix(sources),
       extension: 'pdf',
       label: OutputFormat.pdf.label,
-      run: (output) => compute(_buildPdf, (
-        inputs: sources.map((f) => f.path).toList(),
-        output: output,
-      )),
+      sourceSize: pages.fold<int>(0, (sum, page) => sum + page.sourceLength),
+      run: (output) => compute(writeImagePdf, (pages: pages, output: output)),
     );
   }
 
+  Future<EditSource> inspectForEditing(File imageFile) =>
+      compute(inspectEditSource, imageFile.path);
+
   Future<ProcessedImageItem?> resizeImage({
     required File imageFile,
-    required int width,
-    required int height,
+    required int? width,
+    required int? height,
+    ResizeMode mode = ResizeMode.stretch,
+    bool jpeg = false,
+    Color background = const Color(0xFFFFFFFF),
+    String? originalName,
   }) async {
-    if (!isValidOutputSize(width, height)) return null;
-    return _process(
-      [imageFile],
-      prefix: 'resized',
-      extension: 'jpg',
-      label: 'JPEG',
-      run: (output) => compute(_resize, (
-        input: imageFile.path,
-        output: output,
-        width: width,
-        height: height,
-      )),
+    if (!validResizeInput(width, height, mode)) return null;
+    return _processEdit(
+      imageFile,
+      ResizeEdit(width, height, mode),
+      originalName: originalName,
+      jpeg: jpeg,
+      background: background,
     );
   }
 
   Future<ProcessedImageItem?> cropImage({
     required File imageFile,
     required CropPreset preset,
-  }) {
-    return _process(
-      [imageFile],
-      prefix: 'cropped',
-      extension: 'jpg',
-      label: 'JPEG',
-      run: (output) => compute(_cropPreset, (
-        input: imageFile.path,
-        output: output,
-        preset: preset,
-      )),
-    );
-  }
+  }) => _processEdit(
+    imageFile,
+    CropEdit(aspectRatio: preset.aspectRatio),
+    circular: preset.isCircular,
+  );
 
   Future<Size?> getImageDimensions(File imageFile) async {
     final dimensions = await compute(_readDimensions, imageFile.path);
@@ -114,20 +156,22 @@ class ImageToolsService {
     required double aspectRatio,
     required Color backgroundColor,
     bool circular = false,
+    bool jpeg = false,
+    String? originalName,
   }) async {
-    if (!aspectRatio.isFinite || aspectRatio <= 0) return null;
-    return _process(
-      [imageFile],
-      prefix: 'cropped',
-      extension: circular ? 'png' : 'jpg',
-      label: circular ? 'PNG' : 'JPEG',
-      run: (output) => compute(_cropFit, (
-        input: imageFile.path,
-        output: output,
-        aspectRatio: aspectRatio,
-        backgroundArgb: backgroundColor.toARGB32(),
-        circular: circular,
-      )),
+    if (!aspectRatio.isFinite ||
+        aspectRatio < 1 / maxOutputEdge ||
+        aspectRatio > maxOutputEdge ||
+        (circular && aspectRatio != 1)) {
+      return null;
+    }
+    return _processEdit(
+      imageFile,
+      PadEdit(aspectRatio, backgroundColor.toARGB32()),
+      originalName: originalName,
+      circular: circular,
+      jpeg: jpeg,
+      background: backgroundColor,
     );
   }
 
@@ -138,22 +182,88 @@ class ImageToolsService {
     required int width,
     required int height,
     bool circular = false,
-  }) {
-    return _process(
-      [imageFile],
-      prefix: 'cropped',
-      extension: circular ? 'png' : 'jpg',
-      label: circular ? 'PNG' : 'JPEG',
-      run: (output) => compute(_cropBounds, (
-        input: imageFile.path,
-        output: output,
-        x: x,
-        y: y,
-        width: width,
-        height: height,
-        circular: circular,
-      )),
+    bool jpeg = false,
+    Color background = const Color(0xFFFFFFFF),
+    String? originalName,
+  }) async {
+    if (!isValidOutputSize(width, height) ||
+        x < 0 ||
+        y < 0 ||
+        (circular && width != height)) {
+      return null;
+    }
+    return _processEdit(
+      imageFile,
+      CropEdit(bounds: (x: x, y: y, width: width, height: height)),
+      originalName: originalName,
+      circular: circular,
+      jpeg: jpeg,
+      background: background,
     );
+  }
+
+  Future<ProcessedImageItem> _processEdit(
+    File source,
+    RasterEdit edit, {
+    String? originalName,
+    bool circular = false,
+    bool jpeg = false,
+    Color background = const Color(0xFFFFFFFF),
+  }) async {
+    final pending = await workspace.allocate('edit', 'tmp');
+    File? output;
+    String? fileName;
+    var succeeded = false;
+    try {
+      final result = await compute(renderRasterEdit, (
+        input: source.path,
+        output: pending.path,
+        edit: edit,
+        circular: circular,
+        jpeg: jpeg,
+        backgroundArgb: background.toARGB32(),
+      ));
+      final resize = edit is ResizeEdit;
+      final stem = _editFileStem(originalName ?? source.uri.pathSegments.last);
+      final suffix = resize
+          ? '${result.size.width}x${result.size.height}'
+          : 'cropped';
+      final extension = result.format.extension;
+      fileName = resize
+          ? _reserveResizeName('${stem}_$suffix', extension)
+          : '${stem}_$suffix.$extension';
+      output = await workspace.allocateNamed(fileName);
+      await pending.rename(output.path);
+      final size = await output.length();
+      final item = ProcessedImageItem(
+        originalFile: source,
+        sourceFiles: [source],
+        originalSizeBytes: result.sourceBytes,
+        processedFilePath: output.path,
+        processedSizeBytes: size,
+        outputFormat: result.format == OutputFormat.jpeg ? 'JPEG' : 'PNG',
+        fileName: fileName,
+        dimensions: result.size,
+      );
+      succeeded = true;
+      return item;
+    } finally {
+      await workspace.discard(pending.path);
+      if (!succeeded) {
+        if (edit is ResizeEdit && fileName != null) {
+          _resizeNames.remove(fileName.toLowerCase());
+        }
+        await workspace.discard(output?.path);
+      }
+    }
+  }
+
+  String _reserveResizeName(String stem, String extension) {
+    var name = '$stem.$extension';
+    for (var suffix = 2; !_resizeNames.add(name.toLowerCase()); suffix++) {
+      name = '${stem}_$suffix.$extension';
+    }
+    return name;
   }
 
   Future<ProcessedImageItem?> roundCornersImage({
@@ -174,13 +284,20 @@ class ImageToolsService {
     );
   }
 
-  Future<String> saveProcessedCopy(String sourcePath) {
+  Future<String> saveProcessedCopy(
+    String sourcePath, {
+    String? fileName,
+    bool preserveExisting = false,
+  }) {
     return PublicFileSaver.saveCopy(
       sourceFile: File(sourcePath),
-      fileName: ImageWorkspace.uniqueName(
-        'saved',
-        ImageWorkspace.extensionOf(sourcePath),
-      ),
+      preserveExisting: preserveExisting,
+      fileName:
+          fileName ??
+          ImageWorkspace.uniqueName(
+            'saved',
+            ImageWorkspace.extensionOf(sourcePath),
+          ),
     );
   }
 
@@ -192,6 +309,7 @@ class ImageToolsService {
     required String extension,
     required String label,
     required Future<bool> Function(String output) run,
+    int? sourceSize,
   }) async {
     final output = await workspace.allocate(prefix, extension);
     var succeeded = false;
@@ -199,9 +317,11 @@ class ImageToolsService {
       if (!await run(output.path)) return null;
       final processedSize = await output.length();
       if (processedSize == 0) return null;
-      var originalSize = 0;
-      for (final source in sources) {
-        originalSize += await source.length();
+      var originalSize = sourceSize ?? 0;
+      if (sourceSize == null) {
+        for (final source in sources) {
+          originalSize += await source.length();
+        }
       }
       final result = ProcessedImageItem(
         originalFile: sources.first,
@@ -217,6 +337,27 @@ class ImageToolsService {
       if (!succeeded) await workspace.discard(output.path);
     }
   }
+}
+
+String _conversionPrefix(List<File> sources) {
+  if (sources.length > 1) return '${sources.length}_images';
+  final name = sources.single.uri.pathSegments.last;
+  final dot = name.lastIndexOf('.');
+  final stem = (dot > 0 ? name.substring(0, dot) : name)
+      .replaceAll(RegExp(r'[^a-zA-Z0-9_-]+'), '_')
+      .replaceAll(RegExp(r'^[_-]+|[_-]+$'), '');
+  return stem.isEmpty
+      ? 'converted'
+      : stem.substring(0, math.min(64, stem.length));
+}
+
+String _editFileStem(String name) {
+  final leaf = name.split(RegExp(r'[/\\]')).last;
+  final dot = leaf.lastIndexOf('.');
+  final stem = (dot > 0 ? leaf.substring(0, dot) : leaf)
+      .replaceAll(RegExp(r'[<>:"|?*\x00-\x1F]'), '_')
+      .trim();
+  return stem.isEmpty ? 'image' : String.fromCharCodes(stem.runes.take(48));
 }
 
 /// Read metadata in a worker without allocating a full decoded pixel buffer.
@@ -268,87 +409,6 @@ bool _render(
   return true;
 }
 
-bool _convert(({String input, String output, OutputFormat format}) job) =>
-    _render(
-      job.input,
-      job.output,
-      (image) => _encodeImage(image, job.format),
-      preserveFrames: job.format != OutputFormat.jpeg,
-    );
-
-bool _resize(({String input, String output, int width, int height}) job) =>
-    _render(
-      job.input,
-      job.output,
-      (image) => img.encodeJpg(
-        img.copyResize(
-          image,
-          width: job.width,
-          height: job.height,
-          interpolation: img.Interpolation.average,
-        ),
-        quality: 92,
-      ),
-    );
-
-bool _cropPreset(({String input, String output, CropPreset preset}) job) =>
-    _render(
-      job.input,
-      job.output,
-      (image) => img.encodeJpg(_cropToPreset(image, job.preset), quality: 94),
-    );
-
-bool _cropFit(
-  ({
-    String input,
-    String output,
-    double aspectRatio,
-    int backgroundArgb,
-    bool circular,
-  })
-  job,
-) => _render(job.input, job.output, (image) {
-  final size = _fitOutputSize(
-    Size(image.width.toDouble(), image.height.toDouble()),
-    job.aspectRatio,
-  );
-  final fitted = _fitImageOnCanvas(
-    source: image,
-    canvasWidth: size.width.round().clamp(1, 10000),
-    canvasHeight: size.height.round().clamp(1, 10000),
-    backgroundArgb: job.backgroundArgb,
-  );
-  return job.circular
-      ? _encodeCircularCrop(fitted)
-      : img.encodeJpg(fitted, quality: 94);
-});
-
-bool _cropBounds(
-  ({
-    String input,
-    String output,
-    int x,
-    int y,
-    int width,
-    int height,
-    bool circular,
-  })
-  job,
-) => _render(job.input, job.output, (image) {
-  final x = job.x.clamp(0, image.width - 1);
-  final y = job.y.clamp(0, image.height - 1);
-  final cropped = img.copyCrop(
-    image,
-    x: x,
-    y: y,
-    width: job.width.clamp(1, image.width - x),
-    height: job.height.clamp(1, image.height - y),
-  );
-  return job.circular
-      ? _encodeCircularCrop(cropped)
-      : img.encodeJpg(cropped, quality: 94);
-});
-
 bool _roundCorners(({String input, String output, double radius}) job) =>
     _render(
       job.input,
@@ -358,47 +418,6 @@ bool _roundCorners(({String input, String output, double radius}) job) =>
       ),
       preserveFrames: job.radius <= 0,
     );
-
-Future<bool> _buildPdf(({List<String> inputs, String output}) job) async {
-  final document = pw.Document();
-  for (final path in job.inputs) {
-    final pdfImage = pw.MemoryImage(File(path).readAsBytesSync());
-    document.addPage(
-      pw.Page(
-        build: (_) =>
-            pw.Center(child: pw.Image(pdfImage, fit: pw.BoxFit.contain)),
-      ),
-    );
-  }
-  final bytes = await document.save();
-  if (bytes.isEmpty) return false;
-  File(job.output).writeAsBytesSync(bytes, flush: true);
-  return true;
-}
-
-List<int> _encodeCircularCrop(img.Image cropped) {
-  final size = math.min(cropped.width, cropped.height);
-  final square = cropped.width == cropped.height
-      ? cropped
-      : img.copyResizeCropSquare(cropped, size: size);
-  final result = img.Image(width: size, height: size, numChannels: 4);
-  img.fill(result, color: img.ColorRgba8(0, 0, 0, 0));
-
-  final radius = size / 2;
-  final center = radius - 0.5;
-
-  for (var y = 0; y < size; y++) {
-    for (var x = 0; x < size; x++) {
-      final dx = x - center;
-      final dy = y - center;
-      if ((dx * dx) + (dy * dy) <= radius * radius) {
-        result.setPixel(x, y, square.getPixel(x, y));
-      }
-    }
-  }
-
-  return img.encodePng(result);
-}
 
 img.Image _applyRoundedCorners(
   img.Image source, {
@@ -461,102 +480,4 @@ bool _isInsideCircle(
   final dx = x - centerX;
   final dy = y - centerY;
   return (dx * dx) + (dy * dy) <= radius * radius;
-}
-
-Uint8List _encodeImage(img.Image image, OutputFormat format) {
-  switch (format) {
-    case OutputFormat.jpeg:
-      return img.encodeJpg(image, quality: 94);
-    case OutputFormat.png:
-      return img.encodePng(image);
-    case OutputFormat.gif:
-      return img.encodeGif(image);
-    case OutputFormat.pdf:
-      throw UnsupportedError('PDF is built separately.');
-  }
-}
-
-img.Image _cropToPreset(img.Image source, CropPreset preset) {
-  final targetRatio = switch (preset) {
-    CropPreset.free => source.width / source.height,
-    CropPreset.square => 1.0,
-    CropPreset.circle => 1.0,
-    CropPreset.passport => 35 / 45,
-    CropPreset.landscape => 4 / 3,
-    CropPreset.portrait => 3 / 4,
-    CropPreset.widescreen => 16 / 9,
-  };
-
-  return _cropToAspectRatio(source, targetRatio);
-}
-
-Size _fitOutputSize(Size imageSize, double aspectRatio) {
-  final imageRatio = imageSize.width / imageSize.height;
-  if (imageRatio > aspectRatio) {
-    final height = imageSize.height.round();
-    return Size(height * aspectRatio, height.toDouble());
-  }
-
-  final width = imageSize.width.round();
-  return Size(width.toDouble(), width / aspectRatio);
-}
-
-img.Image _fitImageOnCanvas({
-  required img.Image source,
-  required int canvasWidth,
-  required int canvasHeight,
-  required int backgroundArgb,
-}) {
-  final canvas = img.Image(width: canvasWidth, height: canvasHeight);
-  img.fill(
-    canvas,
-    color: img.ColorRgba8(
-      (backgroundArgb >> 16) & 0xff,
-      (backgroundArgb >> 8) & 0xff,
-      backgroundArgb & 0xff,
-      255,
-    ),
-  );
-
-  final scale = math.min(
-    canvasWidth / source.width,
-    canvasHeight / source.height,
-  );
-  final fittedWidth = math.max(1, (source.width * scale).round());
-  final fittedHeight = math.max(1, (source.height * scale).round());
-  final resized = img.copyResize(
-    source,
-    width: fittedWidth,
-    height: fittedHeight,
-    interpolation: img.Interpolation.average,
-  );
-
-  final offsetX = ((canvasWidth - fittedWidth) / 2).round();
-  final offsetY = ((canvasHeight - fittedHeight) / 2).round();
-  img.compositeImage(canvas, resized, dstX: offsetX, dstY: offsetY);
-
-  return canvas;
-}
-
-img.Image _cropToAspectRatio(img.Image source, double targetRatio) {
-  final sourceRatio = source.width / source.height;
-  var cropWidth = source.width;
-  var cropHeight = source.height;
-
-  if (sourceRatio > targetRatio) {
-    cropWidth = (source.height * targetRatio).round();
-  } else {
-    cropHeight = (source.width / targetRatio).round();
-  }
-
-  final offsetX = ((source.width - cropWidth) / 2).round();
-  final offsetY = ((source.height - cropHeight) / 2).round();
-
-  return img.copyCrop(
-    source,
-    x: offsetX,
-    y: offsetY,
-    width: cropWidth,
-    height: cropHeight,
-  );
 }

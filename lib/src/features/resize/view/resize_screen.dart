@@ -6,12 +6,13 @@ import 'package:image_picker/image_picker.dart';
 import 'package:imageeditor/src/app.dart';
 import 'package:imageeditor/src/core/image/image_dimensions.dart';
 import 'package:imageeditor/src/core/storage/image_workspace.dart';
-import 'package:imageeditor/src/features/image_tools/view/tool_action_state.dart';
+import 'package:imageeditor/src/features/image_tools/model/edit_geometry.dart';
 import 'package:imageeditor/src/features/image_tools/model/processed_image_item.dart';
 import 'package:imageeditor/src/features/image_tools/service/image_tools_service.dart';
+import 'package:imageeditor/src/features/image_tools/view/edit_output_controls.dart';
+import 'package:imageeditor/src/features/image_tools/view/tool_action_state.dart';
 import 'package:imageeditor/src/features/image_tools/view/tool_result_widgets.dart';
 import 'package:imageeditor/src/features/image_tools/view/tool_selection_widgets.dart';
-import 'package:share_plus/share_plus.dart';
 
 class ResizeScreen extends StatefulWidget {
   const ResizeScreen({super.key});
@@ -20,6 +21,14 @@ class ResizeScreen extends StatefulWidget {
   State<ResizeScreen> createState() => _ResizeScreenState();
 }
 
+typedef _SelectedImage = ({
+  File file,
+  String name,
+  EditSource? source,
+  String? issue,
+});
+typedef _ImageFailure = ({String name, String reason});
+
 class _ResizeScreenState extends State<ResizeScreen>
     with ToolActionState<ResizeScreen> {
   static const _maxSelectionCount = 20;
@@ -27,9 +36,22 @@ class _ResizeScreenState extends State<ResizeScreen>
   final _picker = ImagePicker();
   final _widthController = TextEditingController();
   final _heightController = TextEditingController();
+  late final _service = ImageToolsService(workspace: workspace);
 
-  List<File> _selectedImages = [];
+  List<_SelectedImage> _images = [];
+  List<_ImageFailure> _failures = [];
   String? _statusMessage;
+  ResizeMode _mode = ResizeMode.fit;
+  bool _jpeg = false;
+  Color _background = Colors.white;
+  int? _completedCount;
+
+  int? get _width => int.tryParse(_widthController.text);
+  int? get _height => int.tryParse(_heightController.text);
+  bool get _validInput =>
+      (_widthController.text.isEmpty || _width != null) &&
+      (_heightController.text.isEmpty || _height != null) &&
+      validResizeInput(_width, _height, _mode);
 
   @override
   void dispose() {
@@ -39,217 +61,324 @@ class _ResizeScreenState extends State<ResizeScreen>
   }
 
   Future<void> _pickImages() => runToolAction(() async {
-    final images = await _picker.pickMultiImage();
-    if (!mounted || images.isEmpty) return;
-    final limitedImages = images.take(_maxSelectionCount).toList();
+    final picked = await _picker.pickMultiImage();
+    if (!mounted || picked.isEmpty) return;
+    final selected = <_SelectedImage>[];
+    for (final image in picked.take(_maxSelectionCount)) {
+      if (!mounted) return;
+      final file = File(image.path);
+      try {
+        final source = await _service.inspectForEditing(file);
+        selected.add((
+          file: file,
+          name: image.name,
+          source: source,
+          issue: null,
+        ));
+      } on ConversionInputIssue catch (issue) {
+        selected.add((
+          file: file,
+          name: image.name,
+          source: null,
+          issue: issue.message,
+        ));
+      } catch (_) {
+        selected.add((
+          file: file,
+          name: image.name,
+          source: null,
+          issue: 'Unable to read this image.',
+        ));
+      }
+    }
+    if (!mounted) return;
     setState(() {
-      _selectedImages = limitedImages.map((image) => File(image.path)).toList();
-      _statusMessage = images.length > _maxSelectionCount
-          ? 'Only the first 20 images were selected.'
+      _images = selected;
+      _failures = [];
+      _statusMessage = picked.length > _maxSelectionCount
+          ? 'Only the first $_maxSelectionCount images were selected.'
           : null;
     });
   }, failureMessage: 'Unable to select images. Please try again.');
 
-  void _removeSelectedImage(int index) {
-    if (isBusy) return;
-    setState(() {
-      _selectedImages = List<File>.from(_selectedImages)..removeAt(index);
-      if (_selectedImages.isEmpty) _statusMessage = null;
-    });
+  PixelSize? _plannedSize(_SelectedImage image) {
+    final source = image.source;
+    if (source == null || !_validInput) return null;
+    return resizeDimensions(
+      source.size,
+      width: _width,
+      height: _height,
+      mode: _mode,
+    );
   }
 
   Future<void> _resizeImages() => runToolAction(() async {
-    final width = int.tryParse(_widthController.text.trim());
-    final height = int.tryParse(_heightController.text.trim());
-    if (_selectedImages.isEmpty) {
-      setState(() => _statusMessage = 'Select images first.');
-      return;
-    }
-    if (!isValidOutputSize(width, height)) {
-      setState(() => _statusMessage = outputSizeHelp);
-      return;
-    }
-    setState(() => _statusMessage = null);
+    FocusScope.of(context).unfocus();
+    final width = _width;
+    final height = _height;
+    setState(() {
+      _clearStatus();
+      _completedCount = 0;
+    });
     final batchWorkspace = ImageWorkspace();
     final service = ImageToolsService(workspace: batchWorkspace);
     var handedOff = false;
     try {
       final results = <ProcessedImageItem>[];
-      var failed = 0;
-      for (final image in List<File>.of(_selectedImages)) {
+      final failures = <_ImageFailure>[];
+      for (final image in _images) {
         if (!mounted) return;
-        try {
-          final result = await service.resizeImage(
-            imageFile: image,
-            width: width!,
-            height: height!,
-          );
-          if (result == null) {
-            failed++;
-          } else {
-            results.add(result);
+        String? failure = image.issue;
+        if (failure == null) {
+          try {
+            final result = await service.resizeImage(
+              imageFile: image.file,
+              width: width,
+              height: height,
+              mode: _mode,
+              jpeg: _jpeg,
+              background: _background,
+              originalName: image.name,
+            );
+            if (result == null) {
+              failure = outputSizeHelp;
+            } else {
+              results.add(result);
+            }
+          } on ConversionInputIssue catch (issue) {
+            failure = issue.message;
+          } catch (_) {
+            failure = 'Unable to resize this image.';
           }
-        } catch (_) {
-          failed++;
         }
+        if (failure != null) failures.add((name: image.name, reason: failure));
+        if (!mounted) return;
+        setState(() => _completedCount = _completedCount! + 1);
       }
-      if (!mounted) return;
       if (results.isEmpty) {
-        setState(() => _statusMessage = 'Resize failed. Try another image.');
+        setState(() {
+          _statusMessage = 'No images could be resized.';
+          _failures = failures;
+        });
         return;
       }
       Navigator.of(context).push(
         MaterialPageRoute<void>(
           builder: (_) => _ResizeResultStep(
             results: results,
+            failures: failures,
             resultWorkspace: batchWorkspace,
-            initialStatus:
-                'Resized ${results.length} image(s).${failed > 0 ? ' $failed failed.' : ''}',
           ),
         ),
       );
       handedOff = true;
     } finally {
       if (!handedOff) await batchWorkspace.close();
+      if (mounted) setState(() => _completedCount = null);
     }
   }, failureMessage: 'Resize failed. Try another image.');
 
+  void _clearStatus() {
+    _statusMessage = null;
+    _failures = [];
+  }
+
   @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        leading: IconButton(
-          onPressed: () => Navigator.of(context).pop(),
-          icon: const Icon(Icons.arrow_back),
-        ),
-        title: const Text('Resize'),
-        actions: const [AppBarMenuButton()],
-      ),
-      body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(20),
-          child: Column(
-            children: [
-              Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(18),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      FilledButton.icon(
-                        onPressed: isBusy ? null : _pickImages,
-                        icon: const Icon(Icons.add_photo_alternate_outlined),
-                        label: const Text('Choose images'),
-                      ),
-                      const SizedBox(height: 16),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: TextField(
-                              controller: _widthController,
-                              enabled: !isBusy,
-                              keyboardType: TextInputType.number,
-                              inputFormatters: [
-                                FilteringTextInputFormatter.digitsOnly,
-                              ],
-                              decoration: const InputDecoration(
-                                labelText: 'Width',
-                                hintText: '1080',
-                                suffixText: 'px',
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: TextField(
-                              controller: _heightController,
-                              enabled: !isBusy,
-                              keyboardType: TextInputType.number,
-                              inputFormatters: [
-                                FilteringTextInputFormatter.digitsOnly,
-                              ],
-                              decoration: const InputDecoration(
-                                labelText: 'Height',
-                                hintText: '1080',
-                                suffixText: 'px',
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 16),
-                      Text(
-                        '${_selectedImages.length} image(s) selected',
-                        style: const TextStyle(
-                          fontWeight: FontWeight.w700,
-                          color: Color(0xFF0F766E),
-                        ),
-                      ),
-                      const SizedBox(height: 16),
-                      SizedBox(
-                        width: double.infinity,
-                        child: FilledButton(
-                          onPressed: (isBusy || _selectedImages.isEmpty)
-                              ? null
-                              : _resizeImages,
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 14),
-                            child: Text(
-                              isBusy ? 'Resizing...' : 'Resize images',
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              if (_statusMessage != null) ...[
-                const SizedBox(height: 12),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    _statusMessage!,
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.primary,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-              ],
-              const SizedBox(height: 16),
-              Expanded(
-                child: _selectedImages.isEmpty
-                    ? const EmptyImageSelection()
-                    : ListView.separated(
-                        itemCount: _selectedImages.length,
-                        separatorBuilder: (_, _) => const SizedBox(height: 14),
-                        itemBuilder: (context, index) {
-                          final file = _selectedImages[index];
-                          return SelectedImageRow(
-                            file: file,
-                            onRemove: () => _removeSelectedImage(index),
-                          );
-                        },
-                      ),
-              ),
-            ],
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(
+      title: const Text('Resize'),
+      actions: const [AppBarMenuButton()],
+    ),
+    body: SafeArea(
+      child: CustomScrollView(
+        slivers: [
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+            sliver: SliverToBoxAdapter(child: _buildForm()),
           ),
+          if (_images.isEmpty)
+            const SliverPadding(
+              padding: EdgeInsets.all(16),
+              sliver: SliverToBoxAdapter(child: EmptyImageSelection()),
+            )
+          else
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+              sliver: SliverList.builder(
+                itemCount: _images.length,
+                itemBuilder: (_, index) => _buildImageRow(index),
+              ),
+            ),
+        ],
+      ),
+    ),
+  );
+
+  Widget _buildForm() {
+    final canResize = _images.any((image) => _plannedSize(image) != null);
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            FilledButton.icon(
+              onPressed: isBusy ? null : _pickImages,
+              icon: const Icon(Icons.add_photo_alternate_outlined),
+              label: const Text('Choose images'),
+            ),
+            const SizedBox(height: 8),
+            Text('${_images.length} selected'),
+            if (_statusMessage case final message?) Text(message),
+            for (final failure in _failures) _FailureRow(failure: failure),
+            const SizedBox(height: 12),
+            InputDecorator(
+              decoration: const InputDecoration(labelText: 'Resize mode'),
+              child: DropdownButtonHideUnderline(
+                child: DropdownButton<ResizeMode>(
+                  value: _mode,
+                  isDense: true,
+                  isExpanded: true,
+                  items: [
+                    for (final mode in ResizeMode.values)
+                      DropdownMenuItem(value: mode, child: Text(mode.label)),
+                  ],
+                  onChanged: isBusy
+                      ? null
+                      : (mode) => setState(() {
+                          _mode = mode!;
+                          _clearStatus();
+                        }),
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(child: _dimensionField('Width', _widthController)),
+                const SizedBox(width: 12),
+                Expanded(child: _dimensionField('Height', _heightController)),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(switch (_mode) {
+              ResizeMode.fit =>
+                'Enter one or both limits to keep each image’s proportions.',
+              ResizeMode.fill =>
+                'Center-crop each image to fill both dimensions.',
+              ResizeMode.stretch =>
+                'Scale each image to the exact width and height.',
+            }),
+            if (!_validInput &&
+                (_widthController.text.isNotEmpty ||
+                    _heightController.text.isNotEmpty))
+              Text(
+                _mode != ResizeMode.fit &&
+                        (_widthController.text.isEmpty ||
+                            _heightController.text.isEmpty)
+                    ? 'Enter both width and height.'
+                    : outputSizeHelp,
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
+            if (_completedCount case final count?) ...[
+              const SizedBox(height: 8),
+              LinearProgressIndicator(value: count / _images.length),
+              Text('$count of ${_images.length} processed'),
+            ],
+            const SizedBox(height: 12),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton(
+                onPressed: isBusy || !canResize ? null : _resizeImages,
+                child: Text(
+                  _completedCount == null ? 'Resize images' : 'Resizing...',
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            EditOutputControls(
+              jpeg: _jpeg,
+              background: _background,
+              onFormatChanged: isBusy
+                  ? null
+                  : (value) => setState(() => _jpeg = value),
+              onBackgroundChanged: isBusy
+                  ? null
+                  : (value) => setState(() => _background = value),
+            ),
+          ],
         ),
+      ),
+    );
+  }
+
+  Widget _dimensionField(String label, TextEditingController controller) =>
+      TextField(
+        controller: controller,
+        enabled: !isBusy,
+        keyboardType: TextInputType.number,
+        inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+        onChanged: (_) => setState(_clearStatus),
+        decoration: InputDecoration(labelText: label, suffixText: 'px'),
+      );
+
+  Widget _buildImageRow(int index) {
+    final image = _images[index];
+    final source = image.source;
+    final planned = _plannedSize(image);
+    final subtitle = [
+      ?image.issue,
+      if (source != null)
+        pixelSizeLabel((
+          width: source.size.width.toInt(),
+          height: source.size.height.toInt(),
+        )),
+      if (planned case final output?) 'Output ${pixelSizeLabel(output)}',
+      if (source != null && planned == null && _validInput) outputSizeHelp,
+      if (source?.multipleFrames ?? false)
+        'Only the first frame will be exported.',
+    ].join('\n');
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: SelectedImageRow(
+        file: image.file,
+        fileName: image.name,
+        subtitle: subtitle,
+        showPreview: source != null,
+        onRemove: isBusy
+            ? null
+            : () => setState(() {
+                _images.removeAt(index);
+                _clearStatus();
+              }),
       ),
     );
   }
 }
 
+class _FailureRow extends StatelessWidget {
+  const _FailureRow({required this.failure});
+
+  final _ImageFailure failure;
+
+  @override
+  Widget build(BuildContext context) => ListTile(
+    contentPadding: EdgeInsets.zero,
+    leading: const Icon(Icons.error_outline),
+    title: Text(failure.name),
+    subtitle: Text(failure.reason),
+  );
+}
+
 class _ResizeResultStep extends StatefulWidget {
   const _ResizeResultStep({
     required this.results,
-    required this.initialStatus,
+    required this.failures,
     required this.resultWorkspace,
   });
 
   final List<ProcessedImageItem> results;
-  final String initialStatus;
+  final List<_ImageFailure> failures;
   final ImageWorkspace resultWorkspace;
 
   @override
@@ -259,134 +388,123 @@ class _ResizeResultStep extends StatefulWidget {
 class _ResizeResultStepState extends State<_ResizeResultStep>
     with ToolActionState<_ResizeResultStep> {
   late final _service = ImageToolsService(workspace: workspace);
-
-  @override
-  ImageWorkspace createWorkspace() => widget.resultWorkspace;
-  late List<ProcessedImageItem> _results;
+  late final _results = List<ProcessedImageItem>.of(widget.results);
+  final _saveFailures = <int>{};
   String? _statusMessage;
 
   @override
-  void initState() {
-    super.initState();
-    _results = List<ProcessedImageItem>.from(widget.results);
-    _statusMessage = widget.initialStatus;
-  }
+  ImageWorkspace createWorkspace() => widget.resultWorkspace;
 
-  Future<void> _saveOne(int index) => runToolAction(() async {
+  Future<bool> _save(int index) async {
     final item = _results[index];
-    final path = await _service.saveProcessedCopy(item.processedFilePath);
-    if (!mounted) return;
-    setState(() {
-      _results[index] = item.copyWith(savedCopyPath: path);
-      _statusMessage = 'Saved to $path';
-    });
-  }, failureMessage: 'Unable to save the resized image.');
-
-  Future<void> _shareOne(int index) => runToolAction(() async {
-    await Share.shareXFiles([XFile(_results[index].processedFilePath)]);
-  }, failureMessage: 'Unable to share the resized image.');
+    try {
+      final path = await _service.saveProcessedCopy(
+        item.processedFilePath,
+        fileName: item.fileName,
+        preserveExisting: true,
+      );
+      if (!mounted) return false;
+      setState(() {
+        _results[index] = item.copyWith(savedCopyPath: path);
+        _saveFailures.remove(index);
+      });
+      return true;
+    } catch (_) {
+      if (mounted) setState(() => _saveFailures.add(index));
+      return false;
+    }
+  }
 
   Future<void> _saveAll() => runToolAction(() async {
     var saved = 0;
-    var failed = 0;
-    for (var index = 0; index < _results.length; index++) {
-      if (!mounted) return;
-      final item = _results[index];
-      try {
-        final path = await _service.saveProcessedCopy(item.processedFilePath);
-        if (!mounted) return;
-        _results[index] = item.copyWith(savedCopyPath: path);
-        saved++;
-      } catch (_) {
-        failed++;
-      }
+    for (var index = 0; index < _results.length && mounted; index++) {
+      if (_results[index].savedCopyPath != null) continue;
+      if (await _save(index)) saved++;
     }
-    if (mounted) {
-      setState(
-        () => _statusMessage =
-            'Saved $saved image(s).${failed > 0 ? ' $failed failed.' : ''}',
-      );
-    }
+    if (!mounted) return;
+    setState(() {
+      _statusMessage =
+          'Saved $saved ${saved == 1 ? 'image' : 'images'}.'
+          '${_saveFailures.isEmpty ? '' : ' ${_saveFailures.length} failed. Try saving again.'}';
+    });
   }, failureMessage: 'Unable to save resized images.');
 
-  Future<void> _shareAll() => runToolAction(() async {
-    await Share.shareXFiles(
-      _results.map((item) => XFile(item.processedFilePath)).toList(),
-    );
-  }, failureMessage: 'Unable to share resized images.');
+  Future<void> _share(
+    Iterable<ProcessedImageItem> items,
+    BuildContext origin,
+  ) => runToolAction(
+    () => shareEditedImages(items, origin),
+    failureMessage: 'Unable to share resized images.',
+  );
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Resized Images'),
-        actions: const [AppBarMenuButton()],
-      ),
-      bottomNavigationBar: SafeArea(
-        minimum: const EdgeInsets.fromLTRB(20, 8, 20, 20),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: FilledButton.icon(
-                    onPressed: isBusy ? null : _saveAll,
-                    icon: const Icon(Icons.download_outlined, size: 18),
-                    label: const Text('Save all'),
-                    style: FilledButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(vertical: 10),
-                      visualDensity: VisualDensity.compact,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: isBusy ? null : _shareAll,
-                    icon: const Icon(Icons.share_outlined, size: 18),
-                    label: const Text('Share all'),
-                    style: OutlinedButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(vertical: 10),
-                      visualDensity: VisualDensity.compact,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ],
+    final allSaved = _results.every((item) => item.savedCopyPath != null);
+    return PopScope(
+      canPop: !isBusy,
+      child: Scaffold(
+        appBar: AppBar(
+          title: const Text('Resized Images'),
+          actions: const [AppBarMenuButton()],
         ),
-      ),
-      body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(20),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+        bottomNavigationBar: SafeArea(
+          minimum: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+          child: Row(
             children: [
-              if (_statusMessage != null) ...[
-                Text(
-                  _statusMessage!,
-                  style: TextStyle(
-                    color: Theme.of(context).colorScheme.primary,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const SizedBox(height: 16),
-              ],
               Expanded(
-                child: ListView.separated(
-                  itemCount: _results.length,
-                  separatorBuilder: (_, _) => const SizedBox(height: 14),
-                  itemBuilder: (context, index) {
-                    final item = _results[index];
-                    return ProcessedImageRow(
-                      item: item,
-                      onSave: isBusy ? null : () => _saveOne(index),
-                      onShare: isBusy ? null : () => _shareOne(index),
-                    );
-                  },
+                child: FilledButton.icon(
+                  onPressed: isBusy || allSaved ? null : _saveAll,
+                  icon: const Icon(Icons.download_outlined),
+                  label: Text(allSaved ? 'All saved' : 'Save all'),
                 ),
               ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Builder(
+                  builder: (origin) => OutlinedButton.icon(
+                    onPressed: isBusy ? null : () => _share(_results, origin),
+                    icon: const Icon(Icons.share_outlined),
+                    label: const Text('Share all'),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        body: SafeArea(
+          child: ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
+              Text(
+                'Resized ${_results.length} ${_results.length == 1 ? 'image' : 'images'}.',
+              ),
+              for (final failure in widget.failures)
+                _FailureRow(failure: failure),
+              if (_statusMessage case final message?) Text(message),
+              const SizedBox(height: 8),
+              for (final (index, item) in _results.indexed) ...[
+                Builder(
+                  builder: (origin) => ProcessedImageRow(
+                    item: item,
+                    onSave: isBusy || item.savedCopyPath != null
+                        ? null
+                        : () => runToolAction(() async {
+                            final saved = await _save(index);
+                            if (mounted) {
+                              setState(
+                                () => _statusMessage = saved
+                                    ? 'Saved to ${_results[index].savedCopyPath}'
+                                    : null,
+                              );
+                            }
+                          }, failureMessage: 'Unable to save the resized image.'),
+                    onShare: isBusy ? null : () => _share([item], origin),
+                  ),
+                ),
+                if (_saveFailures.contains(index))
+                  const Text('Could not save this image. Try again.'),
+                const SizedBox(height: 8),
+              ],
             ],
           ),
         ),

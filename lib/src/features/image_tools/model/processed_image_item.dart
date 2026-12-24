@@ -8,6 +8,8 @@ class ProcessedImageItem {
     required this.processedFilePath,
     required this.processedSizeBytes,
     required this.outputFormat,
+    this.fileName,
+    this.dimensions,
     this.savedCopyPath,
   });
 
@@ -17,6 +19,8 @@ class ProcessedImageItem {
   final String processedFilePath;
   final int processedSizeBytes;
   final String outputFormat;
+  final String? fileName;
+  final ({int width, int height})? dimensions;
   final String? savedCopyPath;
 
   ProcessedImageItem copyWith({
@@ -35,6 +39,8 @@ class ProcessedImageItem {
       processedFilePath: processedFilePath ?? this.processedFilePath,
       processedSizeBytes: processedSizeBytes ?? this.processedSizeBytes,
       outputFormat: outputFormat ?? this.outputFormat,
+      fileName: fileName,
+      dimensions: dimensions,
       savedCopyPath: savedCopyPath ?? this.savedCopyPath,
     );
   }

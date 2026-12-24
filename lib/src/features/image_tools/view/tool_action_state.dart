@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:imageeditor/src/core/storage/image_workspace.dart';
+import 'package:imageeditor/src/features/image_tools/model/processed_image_item.dart';
+import 'package:share_plus/share_plus.dart';
 
 /// Keeps a tool's selection, processing, and export actions mutually exclusive.
 mixin ToolActionState<T extends StatefulWidget> on State<T> {
@@ -45,5 +47,21 @@ mixin ToolActionState<T extends StatefulWidget> on State<T> {
     ScaffoldMessenger.of(
       context,
     ).showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<void> shareEditedImages(
+    Iterable<ProcessedImageItem> items,
+    BuildContext origin,
+  ) async {
+    final renderObject = origin.findRenderObject();
+    final anchor = renderObject is RenderBox && renderObject.hasSize
+        ? renderObject.localToGlobal(Offset.zero) & renderObject.size
+        : null;
+    await SharePlus.instance.share(
+      ShareParams(
+        files: [for (final item in items) XFile(item.processedFilePath)],
+        sharePositionOrigin: anchor,
+      ),
+    );
   }
 }

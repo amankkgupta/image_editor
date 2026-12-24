@@ -91,11 +91,13 @@ class ProcessedImageRow extends StatelessWidget {
     required this.item,
     required this.onSave,
     required this.onShare,
+    this.fileName,
   });
 
   final ProcessedImageItem item;
   final VoidCallback? onSave;
   final VoidCallback? onShare;
+  final String? fileName;
 
   @override
   Widget build(BuildContext context) {
@@ -113,8 +115,10 @@ class ProcessedImageRow extends StatelessWidget {
 
     return ImageResultCard(
       file: File(item.processedFilePath),
-      fileName: convertedFileName,
+      fileName: fileName ?? item.fileName ?? convertedFileName,
       details: [
+        if (item.dimensions case (width: final width, height: final height))
+          Text('$width × $height px · ${item.outputFormat}'),
         Text('Original: ${formatBytes(item.originalSizeBytes)}'),
         Text('Processed: ${formatBytes(item.processedSizeBytes)}'),
       ],

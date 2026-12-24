@@ -39,15 +39,19 @@ class SelectedImageRow extends StatelessWidget {
     required this.file,
     required this.onRemove,
     this.subtitle,
+    this.fileName,
+    this.showPreview = true,
   });
 
   final File file;
   final VoidCallback? onRemove;
   final String? subtitle;
+  final String? fileName;
+  final bool showPreview;
 
   @override
   Widget build(BuildContext context) {
-    final fileName = file.path.split('/').last;
+    final name = fileName ?? file.uri.pathSegments.last;
 
     return Container(
       padding: const EdgeInsets.all(12),
@@ -62,12 +66,12 @@ class SelectedImageRow extends StatelessWidget {
             children: [
               ClipRRect(
                 borderRadius: BorderRadius.circular(16),
-                child: ImageFilePreview(
-                  file,
-                  width: 72,
-                  height: 72,
-                  fit: BoxFit.cover,
-                ),
+                child: showPreview
+                    ? ImageFilePreview(file, width: 72, height: 72)
+                    : const SizedBox.square(
+                        dimension: 72,
+                        child: Icon(Icons.broken_image_outlined),
+                      ),
               ),
               const SizedBox(width: 12),
               Expanded(
@@ -78,7 +82,7 @@ class SelectedImageRow extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        fileName,
+                        name,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(fontWeight: FontWeight.w700),

@@ -53,12 +53,8 @@ class ImageWorkspace {
     return RegExp(r'^[a-z0-9]+$').hasMatch(extension) ? extension : 'jpg';
   }
 
-  Future<File> allocate(String prefix, String extension) async {
+  Future<Directory> _openDirectory() async {
     if (_closing != null) throw StateError('Image workspace is closed');
-    if (!RegExp(r'^[a-zA-Z0-9_-]+$').hasMatch(prefix) ||
-        !RegExp(r'^[a-zA-Z0-9]+$').hasMatch(extension)) {
-      throw ArgumentError('Invalid generated filename');
-    }
     final pending = _directory ??= _createDirectory();
     final Directory directory;
     try {
@@ -69,7 +65,33 @@ class ImageWorkspace {
       rethrow;
     }
     if (_closing != null) throw StateError('Image workspace is closed');
+    return directory;
+  }
+
+  Future<File> allocate(String prefix, String extension) async {
+    if (!RegExp(r'^[a-zA-Z0-9_-]+$').hasMatch(prefix) ||
+        !RegExp(r'^[a-zA-Z0-9]+$').hasMatch(extension)) {
+      throw ArgumentError('Invalid generated filename');
+    }
+    final directory = await _openDirectory();
+    if (_closing != null) throw StateError('Image workspace is closed');
     final file = File('${directory.path}/${uniqueName(prefix, extension)}');
+    _ownedPaths.add(file.path);
+    return file;
+  }
+
+  /// Gives a result its real export name while keeping edits independently owned.
+  Future<File> allocateNamed(String fileName) async {
+    if (fileName.isEmpty ||
+        fileName == '.' ||
+        fileName == '..' ||
+        RegExp(r'[/\\\x00-\x1F]').hasMatch(fileName)) {
+      throw ArgumentError('Invalid export filename');
+    }
+    final directory = await _openDirectory();
+    if (_closing != null) throw StateError('Image workspace is closed');
+    final container = directory.createTempSync('result_');
+    final file = File('${container.path}/$fileName');
     _ownedPaths.add(file.path);
     return file;
   }
@@ -90,6 +112,10 @@ class ImageWorkspace {
     try {
       final file = File(path);
       if (await file.exists()) await file.delete();
+      if (file.parent.path != (await _directory!).path &&
+          await file.parent.exists()) {
+        await file.parent.delete();
+      }
       _ownedPaths.remove(path);
     } on FileSystemException {
       // Closing the session or stale-session cleanup will retry.

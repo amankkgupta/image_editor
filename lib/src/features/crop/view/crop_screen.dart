@@ -5,12 +5,14 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:imageeditor/src/app.dart';
+import 'package:imageeditor/src/core/image/image_dimensions.dart';
 import 'package:imageeditor/src/features/image_tools/model/crop_preset.dart';
+import 'package:imageeditor/src/features/image_tools/model/edit_geometry.dart';
 import 'package:imageeditor/src/features/image_tools/model/processed_image_item.dart';
 import 'package:imageeditor/src/features/image_tools/service/image_tools_service.dart';
-import 'package:imageeditor/src/features/image_tools/view/tool_result_widgets.dart';
+import 'package:imageeditor/src/features/image_tools/view/edit_output_controls.dart';
 import 'package:imageeditor/src/features/image_tools/view/tool_action_state.dart';
-import 'package:share_plus/share_plus.dart';
+import 'package:imageeditor/src/features/image_tools/view/tool_result_widgets.dart';
 
 class CropScreen extends StatefulWidget {
   const CropScreen({
@@ -38,136 +40,105 @@ class CropScreen extends StatefulWidget {
   State<CropScreen> createState() => _CropScreenState();
 }
 
+typedef _Selection = ({File file, String name, EditSource source});
+
 class _CropScreenState extends State<CropScreen>
     with ToolActionState<CropScreen> {
-  static const _backgroundColors = <Color>[
-    Color(0xFF000000),
-    Color(0xFFFFFFFF),
-    Color(0xFF94A3B8),
-    Color(0xFFEF4444),
-    Color(0xFF3B82F6),
-    Color(0xFF22C55E),
-    Color(0xFFF59E0B),
-  ];
-
   final _picker = ImagePicker();
   late final _service = ImageToolsService(workspace: workspace);
+  late CropPreset _preset = widget.initialPreset;
 
-  File? _selectedImage;
-  Size? _imageSize;
+  _Selection? _selection;
   Rect? _cropRect;
-  Rect? _imageFrame;
-  late CropPreset _preset;
   ProcessedImageItem? _result;
   String? _statusMessage;
-  bool _showCompletedPage = false;
-  bool _fitToAspectRatio = false;
-  Color _backgroundColor = _backgroundColors.first;
-
-  @override
-  void initState() {
-    super.initState();
-    _preset = widget.initialPreset;
-  }
+  bool _pad = false;
+  bool _jpeg = false;
+  Color _background = Colors.white;
 
   Future<void> _pickImage() => runToolAction(() async {
-    final image = await _picker.pickImage(source: ImageSource.gallery);
-    if (!mounted || image == null) return;
-    final stagedFile = await _service.stagePickedImage(File(image.path));
-    if (stagedFile == null) {
-      if (mounted) {
-        setState(() => _statusMessage = 'Unable to load that image.');
-      }
+    final picked = await _picker.pickImage(source: ImageSource.gallery);
+    if (!mounted || picked == null) return;
+    final file = File(picked.path);
+    final EditSource source;
+    try {
+      source = await _service.inspectForEditing(file);
+    } on ConversionInputIssue catch (issue) {
+      if (mounted) setState(() => _statusMessage = issue.message);
       return;
     }
-    final imageSize = await _service.getImageDimensions(stagedFile);
-    if (!mounted || imageSize == null) {
-      await workspace.discard(stagedFile.path);
-      if (mounted) {
-        setState(() => _statusMessage = 'Unable to load that image.');
-      }
+    if (!mounted) return;
+    final staged = await _service.stagePickedImage(file);
+    if (!mounted) return;
+    if (staged == null) {
+      setState(() => _statusMessage = 'Unable to load that image.');
       return;
     }
-    final previousSource = _selectedImage;
-    final previousResult = _result;
+    final previous = _selection;
     setState(() {
-      _selectedImage = stagedFile;
-      _imageSize = imageSize;
-      _cropRect = null;
-      _imageFrame = null;
-      _result = null;
+      _selection = (file: staged, name: picked.name, source: source);
+      _cropRect = largestCrop(source.size, _preset.aspectRatio);
       _statusMessage = null;
-      _showCompletedPage = false;
     });
-    await workspace.discard(previousSource?.path);
-    await workspace.discard(previousResult?.processedFilePath);
+    await workspace.discard(previous?.file.path);
   }, failureMessage: 'Unable to select an image.');
 
   Future<void> _cropImage() => runToolAction(() async {
-    final image = _selectedImage;
-    final imageSize = _imageSize;
-    final cropRect = _cropRect;
-    final imageFrame = _imageFrame;
-    if (image == null ||
-        imageSize == null ||
-        cropRect == null ||
-        imageFrame == null ||
-        imageFrame.isEmpty) {
-      setState(() => _statusMessage = 'Select an image first.');
-      return;
-    }
-    setState(() => _statusMessage = null);
-    final scaleX = imageSize.width / imageFrame.width;
-    final scaleY = imageSize.height / imageFrame.height;
-    final x = ((cropRect.left - imageFrame.left) * scaleX).round();
-    final y = ((cropRect.top - imageFrame.top) * scaleY).round();
-    final width = (cropRect.width * scaleX).round();
-    final height = (cropRect.height * scaleY).round();
+    final selection = _selection;
+    if (selection == null) return;
+    final crop = cropPixels(_cropRect!, selection.source.size);
     final ProcessedImageItem? result;
-    if (_fitToAspectRatio && _preset.aspectRatio != null) {
-      result = await _service.cropImageFitToAspectRatio(
-        imageFile: image,
-        aspectRatio: _preset.aspectRatio!,
-        backgroundColor: _backgroundColor,
-        circular: _preset.isCircular,
-      );
-    } else {
-      result = await _service.cropImageByBounds(
-        imageFile: image,
-        x: x,
-        y: y,
-        width: width,
-        height: height,
-        circular: _preset.isCircular,
-      );
+    try {
+      result = _pad
+          ? await _service.cropImageFitToAspectRatio(
+              imageFile: selection.file,
+              aspectRatio: _preset.aspectRatio!,
+              backgroundColor: _background,
+              circular: _preset.isCircular,
+              jpeg: _jpeg,
+              originalName: selection.name,
+            )
+          : await _service.cropImageByBounds(
+              imageFile: selection.file,
+              x: crop.x,
+              y: crop.y,
+              width: crop.width,
+              height: crop.height,
+              circular: _preset.isCircular,
+              jpeg: _jpeg,
+              background: _background,
+              originalName: selection.name,
+            );
+    } on ConversionInputIssue catch (issue) {
+      if (mounted) setState(() => _statusMessage = issue.message);
+      return;
     }
     if (!mounted) return;
     setState(() {
       _result = result;
       _statusMessage = result == null ? 'Crop failed.' : widget.successMessage;
-      _showCompletedPage = result != null;
     });
   }, failureMessage: 'Crop failed. Try another image.');
 
-  bool _handleBack() {
-    if (isBusy) return false;
-    if (_showCompletedPage) {
-      final previousResult = _result;
-      setState(() {
-        _showCompletedPage = false;
-        _result = null;
-        _statusMessage = null;
-      });
-      unawaited(workspace.discard(previousResult?.processedFilePath));
-      return false;
-    }
-    return true;
+  void _backToEditor() {
+    if (isBusy) return;
+    final previous = _result;
+    if (previous == null) return;
+    setState(() {
+      _result = null;
+      _statusMessage = null;
+    });
+    unawaited(workspace.discard(previous.processedFilePath));
   }
 
   Future<void> _saveOne() => runToolAction(() async {
     final result = _result;
-    if (result == null) return;
-    final path = await _service.saveProcessedCopy(result.processedFilePath);
+    if (result == null || result.savedCopyPath != null) return;
+    final path = await _service.saveProcessedCopy(
+      result.processedFilePath,
+      fileName: result.fileName,
+      preserveExisting: true,
+    );
     if (!mounted) return;
     setState(() {
       _result = result.copyWith(savedCopyPath: path);
@@ -175,789 +146,459 @@ class _CropScreenState extends State<CropScreen>
     });
   }, failureMessage: 'Unable to save the cropped image.');
 
-  Future<void> _shareOne() => runToolAction(() async {
-    final result = _result;
-    if (result == null) return;
-    await Share.shareXFiles([XFile(result.processedFilePath)]);
-  }, failureMessage: 'Unable to share the cropped image.');
-
-  void _onViewportChanged(Size viewportSize) {
-    final selectedImage = _selectedImage;
-    final imageSize = _imageSize;
-    if (imageSize == null) return;
-
-    final nextFrame = _fitRect(
-      viewportSize: viewportSize,
-      imageSize: imageSize,
-    );
-    final currentFrame = _imageFrame;
-
-    if (currentFrame == nextFrame && _cropRect != null) {
-      return;
-    }
-
-    final normalizedCrop = currentFrame != null && _cropRect != null
-        ? Rect.fromLTWH(
-            (_cropRect!.left - currentFrame.left) / currentFrame.width,
-            (_cropRect!.top - currentFrame.top) / currentFrame.height,
-            _cropRect!.width / currentFrame.width,
-            _cropRect!.height / currentFrame.height,
-          )
-        : null;
-
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || selectedImage != _selectedImage) return;
-      setState(() {
-        _imageFrame = nextFrame;
-        _cropRect = normalizedCrop == null
-            ? _initialCropRect(nextFrame, _preset)
-            : Rect.fromLTWH(
-                nextFrame.left + (normalizedCrop.left * nextFrame.width),
-                nextFrame.top + (normalizedCrop.top * nextFrame.height),
-                normalizedCrop.width * nextFrame.width,
-                normalizedCrop.height * nextFrame.height,
-              );
-      });
-    });
-  }
-
-  void _onPresetSelected(CropPreset preset) {
+  void _selectPreset(CropPreset preset) {
+    if (_preset == preset) return;
     setState(() {
       _preset = preset;
+      _statusMessage = null;
       if (preset == CropPreset.free) {
-        _fitToAspectRatio = false;
-      }
-      if (_imageFrame != null) {
-        _cropRect = _rectForPreset(
-          frame: _imageFrame!,
-          preset: preset,
-          current: preset == CropPreset.free ? _cropRect : null,
-        );
-      }
-    });
-  }
-
-  void _onFitToAspectRatioChanged(bool? value) {
-    setState(() => _fitToAspectRatio = value ?? false);
-  }
-
-  Widget _buildFitPreview() {
-    final preview = ColoredBox(
-      color: _backgroundColor,
-      child: ImageFilePreview(_selectedImage!, fit: BoxFit.contain),
-    );
-
-    return Center(
-      child: AspectRatio(
-        aspectRatio: _preset.aspectRatio!,
-        child: _preset.isCircular ? ClipOval(child: preview) : preview,
-      ),
-    );
-  }
-
-  void _moveCropRect(Offset delta) {
-    final imageFrame = _imageFrame;
-    final cropRect = _cropRect;
-    if (imageFrame == null || cropRect == null) return;
-
-    final nextRect = cropRect.shift(delta);
-    final dx = nextRect.left < imageFrame.left
-        ? imageFrame.left - nextRect.left
-        : nextRect.right > imageFrame.right
-        ? imageFrame.right - nextRect.right
-        : 0.0;
-    final dy = nextRect.top < imageFrame.top
-        ? imageFrame.top - nextRect.top
-        : nextRect.bottom > imageFrame.bottom
-        ? imageFrame.bottom - nextRect.bottom
-        : 0.0;
-
-    setState(() {
-      final moved = nextRect.shift(Offset(dx, dy));
-      _cropRect = _clampRectPositionToBounds(moved, bounds: imageFrame);
-    });
-  }
-
-  void _resizeCropRect(_CropHandle handle, Offset delta) {
-    final imageFrame = _imageFrame;
-    final cropRect = _cropRect;
-    if (imageFrame == null || cropRect == null) return;
-
-    final currentPreset = _preset;
-    final aspectRatio = currentPreset.aspectRatio;
-    final minSize = math.min(
-      72.0,
-      math.min(imageFrame.width, imageFrame.height) * 0.25,
-    );
-    final nextRect = _buildResizedRect(
-      current: cropRect,
-      bounds: imageFrame,
-      handle: handle,
-      delta: delta,
-      aspectRatio: aspectRatio,
-      minSize: minSize,
-    );
-
-    setState(() {
-      // When dragging to extreme edges, floating point math can allow a tiny
-      // overflow outside the image frame; clamp to keep the overlay consistent.
-      final clamped = _clampRectToBounds(
-        nextRect,
-        bounds: imageFrame,
-        minSize: minSize,
-        aspectRatio: aspectRatio,
-      );
-      _cropRect = clamped;
-
-      // Aspect-ratio resizing is locked to the selected preset; avoid
-      // re-detecting a different preset after the clamp.
-      if (currentPreset == CropPreset.free) {
-        _preset = _presetForRect(clamped, currentPreset: currentPreset);
+        _pad = false;
       } else {
-        _preset = currentPreset.isCircular ? CropPreset.circle : currentPreset;
+        _cropRect = largestCrop(_selection!.source.size, preset.aspectRatio);
       }
     });
   }
 
-  Rect _clampRectToBounds(
-    Rect rect, {
-    required Rect bounds,
-    required double minSize,
-    required double? aspectRatio,
-  }) {
-    // Keep size within bounds and prevent overlay from leaking outside.
-    // If aspectRatio is locked, enforce it to keep circles round.
-    late final double width;
-    late final double height;
+  void _moveCrop(Offset delta) {
+    final source = _selection!.source.size;
+    final crop = _cropRect!;
+    setState(
+      () => _cropRect = Rect.fromLTWH(
+        (crop.left + delta.dx).clamp(0, math.max(0, source.width - crop.width)),
+        (crop.top + delta.dy).clamp(
+          0,
+          math.max(0, source.height - crop.height),
+        ),
+        crop.width,
+        crop.height,
+      ),
+    );
+  }
 
-    if (aspectRatio != null && aspectRatio > 0) {
-      // height = width / aspectRatio
-      final widthUpperBound = math.min(
-        bounds.width,
-        bounds.height * aspectRatio,
+  void _dragCorner(_CropCorner corner, Offset delta) {
+    final source = _selection!.source.size;
+    final crop = _cropRect!;
+    final anchor = corner.opposite.point(crop);
+    final moved = corner.point(crop) + delta;
+    final direction = corner.direction;
+    final availableWidth = math.max(
+      0.0,
+      direction.dx < 0 ? anchor.dx : source.width - anchor.dx,
+    );
+    final availableHeight = math.max(
+      0.0,
+      direction.dy < 0 ? anchor.dy : source.height - anchor.dy,
+    );
+    final requestedWidth = (moved.dx - anchor.dx) * direction.dx;
+    final requestedHeight = (moved.dy - anchor.dy) * direction.dy;
+    final ratio = _preset.aspectRatio;
+    final double width;
+    final double height;
+    if (ratio == null) {
+      width = requestedWidth.clamp(math.min(1, availableWidth), availableWidth);
+      height = requestedHeight.clamp(
+        math.min(1, availableHeight),
+        availableHeight,
       );
-      width = rect.width.clamp(minSize, widthUpperBound).toDouble();
-      height = (width / aspectRatio).toDouble();
     } else {
-      width = rect.width.clamp(minSize, bounds.width).toDouble();
-      height = rect.height.clamp(minSize, bounds.height).toDouble();
+      final maximum = math.min(availableWidth / ratio, availableHeight);
+      final projected =
+          (requestedWidth * ratio + requestedHeight) / (ratio * ratio + 1);
+      height = projected.clamp(
+        math.min(maximum, math.max(1, 1 / ratio)),
+        maximum,
+      );
+      width = height * ratio;
     }
-
-    final maxLeft = bounds.right - width;
-    final maxTop = bounds.bottom - height;
-
-    final left = rect.left
-        .clamp(bounds.left, math.max(bounds.left, maxLeft))
-        .toDouble();
-    final top = rect.top
-        .clamp(bounds.top, math.max(bounds.top, maxTop))
-        .toDouble();
-
-    return Rect.fromLTWH(left, top, width, height);
-  }
-
-  Rect _clampRectPositionToBounds(Rect rect, {required Rect bounds}) {
-    final maxLeft = bounds.right - rect.width;
-    final maxTop = bounds.bottom - rect.height;
-
-    final left = rect.left
-        .clamp(bounds.left, math.max(bounds.left, maxLeft))
-        .toDouble();
-    final top = rect.top
-        .clamp(bounds.top, math.max(bounds.top, maxTop))
-        .toDouble();
-
-    return Rect.fromLTWH(left, top, rect.width, rect.height);
-  }
-
-  CropPreset _presetForRect(Rect rect, {required CropPreset currentPreset}) {
-    if (currentPreset == CropPreset.free) {
-      return CropPreset.free;
-    }
-
-    final ratio = rect.width / rect.height;
-    const tolerance = 0.03;
-
-    for (final preset in CropPreset.values) {
-      final presetRatio = preset.aspectRatio;
-      if (presetRatio == null || preset.isCircular) {
-        continue;
-      }
-      if ((ratio - presetRatio).abs() <= tolerance) {
-        return preset;
-      }
-    }
-
-    return CropPreset.free;
-  }
-
-  Rect _fitRect({required Size viewportSize, required Size imageSize}) {
-    final scale = math.min(
-      viewportSize.width / imageSize.width,
-      viewportSize.height / imageSize.height,
-    );
-    final width = imageSize.width * scale;
-    final height = imageSize.height * scale;
-    return Rect.fromLTWH(
-      (viewportSize.width - width) / 2,
-      (viewportSize.height - height) / 2,
-      width,
-      height,
-    );
-  }
-
-  Rect _initialCropRect(Rect frame, CropPreset preset) {
-    if (preset == CropPreset.free) {
-      return frame;
-    }
-
-    return _largestRectForAspectRatio(frame, preset.aspectRatio ?? 1);
-  }
-
-  Rect _rectForPreset({
-    required Rect frame,
-    required CropPreset preset,
-    required Rect? current,
-  }) {
-    if (current == null || preset != CropPreset.free) {
-      return _initialCropRect(frame, preset);
-    }
-
-    return Rect.fromLTWH(
-      current.left.clamp(frame.left, frame.right - 1),
-      current.top.clamp(frame.top, frame.bottom - 1),
-      current.width.clamp(1, frame.width),
-      current.height.clamp(1, frame.height),
-    );
-  }
-
-  Rect _largestRectForAspectRatio(Rect frame, double ratio) {
-    const visualInset = 2.0;
-    final safeFrame = frame.deflate(visualInset);
-    final frameRatio = safeFrame.width / safeFrame.height;
-    final width = frameRatio > ratio
-        ? safeFrame.height * ratio
-        : safeFrame.width;
-    final height = frameRatio > ratio
-        ? safeFrame.height
-        : safeFrame.width / ratio;
-
-    return Rect.fromLTWH(
-      safeFrame.center.dx - (width / 2),
-      safeFrame.center.dy - (height / 2),
-      width,
-      height,
-    );
-  }
-
-  Rect _buildResizedRect({
-    required Rect current,
-    required Rect bounds,
-    required _CropHandle handle,
-    required Offset delta,
-    required double? aspectRatio,
-    required double minSize,
-  }) {
-    if (aspectRatio == null) {
-      switch (handle) {
-        case _CropHandle.topLeft:
-          return Rect.fromLTRB(
-            (current.left + delta.dx).clamp(
-              bounds.left,
-              current.right - minSize,
-            ),
-            (current.top + delta.dy).clamp(
-              bounds.top,
-              current.bottom - minSize,
-            ),
-            current.right,
-            current.bottom,
-          );
-        case _CropHandle.topRight:
-          return Rect.fromLTRB(
-            current.left,
-            (current.top + delta.dy).clamp(
-              bounds.top,
-              current.bottom - minSize,
-            ),
-            (current.right + delta.dx).clamp(
-              current.left + minSize,
-              bounds.right,
-            ),
-            current.bottom,
-          );
-        case _CropHandle.bottomLeft:
-          return Rect.fromLTRB(
-            (current.left + delta.dx).clamp(
-              bounds.left,
-              current.right - minSize,
-            ),
-            current.top,
-            current.right,
-            (current.bottom + delta.dy).clamp(
-              current.top + minSize,
-              bounds.bottom,
-            ),
-          );
-        case _CropHandle.bottomRight:
-          return Rect.fromLTRB(
-            current.left,
-            current.top,
-            (current.right + delta.dx).clamp(
-              current.left + minSize,
-              bounds.right,
-            ),
-            (current.bottom + delta.dy).clamp(
-              current.top + minSize,
-              bounds.bottom,
-            ),
-          );
-      }
-    }
-
-    final anchor = switch (handle) {
-      _CropHandle.topLeft => current.bottomRight,
-      _CropHandle.topRight => current.bottomLeft,
-      _CropHandle.bottomLeft => current.topRight,
-      _CropHandle.bottomRight => current.topLeft,
-    };
-    final movedPoint = switch (handle) {
-      _CropHandle.topLeft => current.topLeft + delta,
-      _CropHandle.topRight => current.topRight + delta,
-      _CropHandle.bottomLeft => current.bottomLeft + delta,
-      _CropHandle.bottomRight => current.bottomRight + delta,
-    };
-
-    final maxWidth = switch (handle) {
-      _CropHandle.topLeft || _CropHandle.bottomLeft => anchor.dx - bounds.left,
-      _CropHandle.topRight ||
-      _CropHandle.bottomRight => bounds.right - anchor.dx,
-    };
-    final maxHeight = switch (handle) {
-      _CropHandle.topLeft || _CropHandle.topRight => anchor.dy - bounds.top,
-      _CropHandle.bottomLeft ||
-      _CropHandle.bottomRight => bounds.bottom - anchor.dy,
-    };
-
-    var width = (anchor.dx - movedPoint.dx).abs().clamp(minSize, maxWidth);
-    var height = width / aspectRatio;
-    if (height > maxHeight) {
-      height = maxHeight;
-      width = height * aspectRatio;
-    }
-
-    if (height < minSize) {
-      height = minSize;
-      width = height * aspectRatio;
-    }
-
-    if (width < minSize) {
-      width = minSize;
-      height = width / aspectRatio;
-    }
-
-    return switch (handle) {
-      _CropHandle.topLeft => Rect.fromLTWH(
-        anchor.dx - width,
-        anchor.dy - height,
-        width,
-        height,
-      ),
-      _CropHandle.topRight => Rect.fromLTWH(
-        anchor.dx,
-        anchor.dy - height,
-        width,
-        height,
-      ),
-      _CropHandle.bottomLeft => Rect.fromLTWH(
-        anchor.dx - width,
-        anchor.dy,
-        width,
-        height,
-      ),
-      _CropHandle.bottomRight => Rect.fromLTWH(
-        anchor.dx,
-        anchor.dy,
-        width,
-        height,
-      ),
-    };
+    final next = anchor + Offset(width * direction.dx, height * direction.dy);
+    setState(() => _cropRect = Rect.fromPoints(anchor, next));
   }
 
   @override
   Widget build(BuildContext context) {
+    final result = _result;
+    final selection = _selection;
+    final padding = selection != null && _pad
+        ? paddedDimensions(selection.source.size, _preset.aspectRatio!)
+        : null;
     return PopScope(
-      canPop: !_showCompletedPage,
-      onPopInvokedWithResult: (didPop, result) async {
-        if (didPop) return;
-        final shouldPop = _handleBack();
-        if (shouldPop && context.mounted) {
-          Navigator.of(context).pop();
-        }
+      canPop: !isBusy && result == null,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _backToEditor();
       },
       child: Scaffold(
         appBar: AppBar(
           leading: IconButton(
-            onPressed: () {
-              final shouldPop = _handleBack();
-              if (shouldPop && context.mounted) {
-                Navigator.of(context).pop();
-              }
-            },
+            tooltip: 'Back',
+            onPressed: isBusy
+                ? null
+                : result == null
+                ? () => Navigator.of(context).maybePop()
+                : _backToEditor,
             icon: const Icon(Icons.arrow_back),
           ),
           title: Text(
-            _showCompletedPage ? widget.completedTitle : widget.screenTitle,
+            result == null ? widget.screenTitle : widget.completedTitle,
           ),
           actions: const [AppBarMenuButton()],
         ),
         body: SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.all(20),
-            child: _showCompletedPage
-                ? Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      if (_statusMessage != null) ...[
-                        const SizedBox(height: 12),
-                        Text(
-                          _statusMessage!,
-                          style: TextStyle(
-                            color: Theme.of(context).colorScheme.primary,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ],
-                      const SizedBox(height: 16),
-                      Expanded(
-                        child: _result == null
-                            ? const ToolPlaceholder(title: 'Crop failed.')
-                            : ListView(
-                                children: [
-                                  ProcessedImageRow(
-                                    item: _result!,
-                                    onSave: isBusy ? null : _saveOne,
-                                    onShare: isBusy ? null : _shareOne,
-                                  ),
-                                ],
-                              ),
-                      ),
-                    ],
-                  )
-                : Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      SizedBox(
-                        width: double.infinity,
-                        child: Card(
-                          child: Padding(
-                            padding: const EdgeInsets.all(18),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                FilledButton.icon(
-                                  onPressed: isBusy ? null : _pickImage,
-                                  icon: const Icon(
-                                    Icons.add_photo_alternate_outlined,
-                                  ),
-                                  label: Text(
-                                    _selectedImage == null
-                                        ? 'Choose image'
-                                        : 'Choose another image',
-                                  ),
-                                ),
-                                const SizedBox(height: 14),
-                                Text(
-                                  widget.description,
-                                  style: TextStyle(
-                                    color: Color(0xFF475569),
-                                    fontWeight: FontWeight.w500,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-                      if (_statusMessage != null) ...[
-                        const SizedBox(height: 12),
-                        Text(
-                          _statusMessage!,
-                          style: TextStyle(
-                            color: Theme.of(context).colorScheme.primary,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ],
-                      const SizedBox(height: 16),
-                      Expanded(
-                        child: _selectedImage == null
-                            ? ToolPlaceholder(title: widget.emptyTitle)
-                            : Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Expanded(
-                                    child: Card(
-                                      clipBehavior: Clip.antiAlias,
-                                      child: Padding(
-                                        padding: const EdgeInsets.all(12),
-                                        child: LayoutBuilder(
-                                          builder: (context, constraints) {
-                                            _onViewportChanged(
-                                              constraints.biggest,
-                                            );
-
-                                            final imageFrame = _imageFrame;
-                                            final cropRect = _cropRect;
-                                            if (imageFrame == null ||
-                                                cropRect == null) {
-                                              return const SizedBox.shrink();
-                                            }
-
-                                            return Stack(
-                                              children: [
-                                                if (!_fitToAspectRatio)
-                                                  Positioned.fromRect(
-                                                    rect: imageFrame,
-                                                    child: ImageFilePreview(
-                                                      _selectedImage!,
-                                                      fit: BoxFit.fill,
-                                                    ),
-                                                  ),
-                                                if (_fitToAspectRatio &&
-                                                    _preset.aspectRatio != null)
-                                                  Positioned.fill(
-                                                    child: _buildFitPreview(),
-                                                  ),
-                                                if (!_fitToAspectRatio) ...[
-                                                  Positioned.fill(
-                                                    child: IgnorePointer(
-                                                      child: CustomPaint(
-                                                        painter:
-                                                            _CropOverlayPainter(
-                                                              cropRect:
-                                                                  cropRect,
-                                                              isCircular: _preset
-                                                                  .isCircular,
-                                                            ),
-                                                      ),
-                                                    ),
-                                                  ),
-                                                  Positioned.fromRect(
-                                                    rect: cropRect,
-                                                    child: GestureDetector(
-                                                      onPanUpdate: (details) {
-                                                        if (!isBusy) {
-                                                          _moveCropRect(
-                                                            details.delta,
-                                                          );
-                                                        }
-                                                      },
-                                                      child: Container(
-                                                        decoration: BoxDecoration(
-                                                          border: Border.all(
-                                                            color: Colors.white,
-                                                            width: 2,
-                                                          ),
-                                                          shape:
-                                                              _preset.isCircular
-                                                              ? BoxShape.circle
-                                                              : BoxShape
-                                                                    .rectangle,
-                                                        ),
-                                                      ),
-                                                    ),
-                                                  ),
-                                                  ..._CropHandle.values.map(
-                                                    (
-                                                      handle,
-                                                    ) => _CropHandleWidget(
-                                                      handle: handle,
-                                                      rect: cropRect,
-                                                      onPanUpdate: (details) {
-                                                        if (isBusy) return;
-                                                        _resizeCropRect(
-                                                          handle,
-                                                          details.delta,
-                                                        );
-                                                      },
-                                                    ),
-                                                  ),
-                                                ],
-                                              ],
-                                            );
-                                          },
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                  const SizedBox(height: 16),
-                                  const Text(
-                                    'Aspect Ratio',
-                                    style: TextStyle(
-                                      fontWeight: FontWeight.w700,
-                                      fontSize: 16,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 10),
-                                  SizedBox(
-                                    height: 44,
-                                    child: ListView.separated(
-                                      scrollDirection: Axis.horizontal,
-                                      itemCount: CropPreset.values.length,
-                                      separatorBuilder: (_, _) =>
-                                          const SizedBox(width: 8),
-                                      itemBuilder: (context, index) {
-                                        final preset = CropPreset.values[index];
-                                        final isSelected = preset == _preset;
-                                        return ChoiceChip(
-                                          label: Text(preset.label),
-                                          selected: isSelected,
-                                          onSelected: isBusy
-                                              ? null
-                                              : (_) =>
-                                                    _onPresetSelected(preset),
-                                          showCheckmark: false,
-                                        );
-                                      },
-                                    ),
-                                  ),
-                                  if (_preset.aspectRatio != null) ...[
-                                    const SizedBox(height: 12),
-                                    CheckboxListTile(
-                                      contentPadding: EdgeInsets.zero,
-                                      controlAffinity:
-                                          ListTileControlAffinity.leading,
-                                      value: _fitToAspectRatio,
-                                      onChanged: isBusy
-                                          ? null
-                                          : _onFitToAspectRatioChanged,
-                                      title: const Text(
-                                        'Fit to aspect ratio',
-                                        style: TextStyle(
-                                          fontWeight: FontWeight.w600,
-                                        ),
-                                      ),
-                                    ),
-                                    if (_fitToAspectRatio) ...[
-                                      const SizedBox(height: 8),
-                                      const Text(
-                                        'Background color',
-                                        style: TextStyle(
-                                          fontWeight: FontWeight.w700,
-                                          fontSize: 16,
-                                        ),
-                                      ),
-                                      const SizedBox(height: 10),
-                                      SizedBox(
-                                        height: 40,
-                                        child: ListView.separated(
-                                          scrollDirection: Axis.horizontal,
-                                          itemCount: _backgroundColors.length,
-                                          separatorBuilder: (_, _) =>
-                                              const SizedBox(width: 10),
-                                          itemBuilder: (context, index) {
-                                            final color =
-                                                _backgroundColors[index];
-                                            final isSelected =
-                                                color == _backgroundColor;
-                                            return GestureDetector(
-                                              onTap: isBusy
-                                                  ? null
-                                                  : () => setState(
-                                                      () => _backgroundColor =
-                                                          color,
-                                                    ),
-                                              child: Container(
-                                                width: 40,
-                                                height: 40,
-                                                decoration: BoxDecoration(
-                                                  color: color,
-                                                  shape: BoxShape.circle,
-                                                  border: Border.all(
-                                                    color: isSelected
-                                                        ? Theme.of(
-                                                            context,
-                                                          ).colorScheme.primary
-                                                        : const Color(
-                                                            0xFFCBD5E1,
-                                                          ),
-                                                    width: isSelected ? 3 : 1.5,
-                                                  ),
-                                                ),
-                                              ),
-                                            );
-                                          },
-                                        ),
-                                      ),
-                                    ],
-                                  ],
-                                  const SizedBox(height: 16),
-                                  SizedBox(
-                                    width: double.infinity,
-                                    child: FilledButton(
-                                      onPressed: isBusy ? null : _cropImage,
-                                      child: Padding(
-                                        padding: const EdgeInsets.symmetric(
-                                          vertical: 14,
-                                        ),
-                                        child: Text(
-                                          isBusy
-                                              ? widget.processingLabel
-                                              : widget.actionLabel,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                      ),
-                    ],
-                  ),
-          ),
+          child: result == null ? _buildEditor(padding) : _buildResult(result),
         ),
+        bottomNavigationBar: result == null && selection != null
+            ? _buildCropAction(
+                cropPixels(_cropRect!, selection.source.size),
+                padding,
+              )
+            : null,
       ),
     );
   }
+
+  Widget _buildEditor(({PixelSize canvas, PixelSize content})? padding) {
+    final selection = _selection;
+    if (selection == null) {
+      return ListView(
+        padding: const EdgeInsets.all(20),
+        children: [
+          _chooseImage(),
+          const SizedBox(height: 12),
+          Text(widget.description),
+          if (_statusMessage case final message?) ...[
+            const SizedBox(height: 8),
+            Text(message),
+          ],
+          const SizedBox(height: 12),
+          Text(widget.emptyTitle),
+        ],
+      );
+    }
+    final preview = _buildPreview(selection, padding);
+    final controls = _buildControls(selection);
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxWidth >= 560) {
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(child: preview),
+              SizedBox(width: 310, child: controls),
+            ],
+          );
+        }
+        return Column(
+          children: [
+            Expanded(child: preview),
+            ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: constraints.maxHeight * 0.58,
+              ),
+              child: controls,
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _chooseImage() => FilledButton.icon(
+    onPressed: isBusy ? null : _pickImage,
+    icon: const Icon(Icons.add_photo_alternate_outlined),
+    label: Text(_selection == null ? 'Choose image' : 'Choose another image'),
+  );
+
+  Widget _buildCropAction(
+    PixelCrop crop,
+    ({PixelSize canvas, PixelSize content})? padding,
+  ) {
+    final size = padding?.canvas ?? (width: crop.width, height: crop.height);
+    final validSize = isValidOutputSize(size.width, size.height);
+    return SafeArea(
+      minimum: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            padding == null
+                ? 'Output ${pixelSizeLabel(size)}'
+                : 'Canvas ${pixelSizeLabel(size)} · Image ${pixelSizeLabel(padding.content)}',
+            style: const TextStyle(fontWeight: FontWeight.w600),
+          ),
+          if (!validSize) const Text(outputSizeHelp),
+          if (_statusMessage case final message?) Text(message),
+          const SizedBox(height: 4),
+          FilledButton(
+            onPressed: isBusy || !validSize ? null : _cropImage,
+            child: Text(isBusy ? widget.processingLabel : widget.actionLabel),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildControls(_Selection selection) {
+    return ListView(
+      shrinkWrap: true,
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+      children: [
+        _chooseImage(),
+        const SizedBox(height: 8),
+        Text(selection.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+        if (selection.source.multipleFrames)
+          const Text('Only the first frame will be exported.'),
+        const SizedBox(height: 12),
+        const Text(
+          'Aspect ratio',
+          style: TextStyle(fontWeight: FontWeight.w600),
+        ),
+        SizedBox(
+          height: 46,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            itemCount: CropPreset.values.length,
+            separatorBuilder: (_, _) => const SizedBox(width: 8),
+            itemBuilder: (context, index) {
+              final preset = CropPreset.values[index];
+              return ChoiceChip(
+                label: Text(preset.label),
+                selected: preset == _preset,
+                onSelected: isBusy ? null : (_) => _selectPreset(preset),
+                showCheckmark: false,
+              );
+            },
+          ),
+        ),
+        if (_preset.aspectRatio != null)
+          CheckboxListTile(
+            contentPadding: EdgeInsets.zero,
+            controlAffinity: ListTileControlAffinity.leading,
+            title: const Text('Pad to aspect ratio'),
+            value: _pad,
+            onChanged: isBusy
+                ? null
+                : (value) => setState(() {
+                    _pad = value ?? false;
+                    _statusMessage = null;
+                  }),
+          ),
+        EditOutputControls(
+          jpeg: _jpeg,
+          background: _background,
+          showPaddingBackground: _pad,
+          onFormatChanged: isBusy
+              ? null
+              : (value) => setState(() => _jpeg = value),
+          onBackgroundChanged: isBusy
+              ? null
+              : (value) => setState(() => _background = value),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildPreview(
+    _Selection selection,
+    ({PixelSize canvas, PixelSize content})? padding,
+  ) {
+    final source = selection.source.size;
+    final canvas = padding?.canvas;
+    final displaySize = canvas == null
+        ? source
+        : Size(canvas.width.toDouble(), canvas.height.toDouble());
+
+    return ColoredBox(
+      color: const Color(0xFF172030),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final viewport = constraints.biggest;
+          if (viewport.isEmpty) return const SizedBox.shrink();
+          const handleRoom = 54.0;
+          final scale = math.min(
+            math.max(1, viewport.width - 2 * handleRoom) / displaySize.width,
+            math.max(1, viewport.height - 2 * handleRoom) / displaySize.height,
+          );
+          final frame = Rect.fromCenter(
+            center: viewport.center(Offset.zero),
+            width: displaySize.width * scale,
+            height: displaySize.height * scale,
+          );
+          final preview = TickerMode(
+            enabled: !selection.source.multipleFrames,
+            child: ImageFilePreview(selection.file, fit: BoxFit.fill),
+          );
+          final image = _jpeg
+              ? ColoredBox(color: _background, child: preview)
+              : preview;
+          if (padding != null) {
+            final width = padding.content.width * scale;
+            final height = padding.content.height * scale;
+            final fitted = DecoratedBox(
+              decoration: BoxDecoration(
+                border: Border.symmetric(
+                  horizontal: BorderSide(
+                    color: _background,
+                    width: (frame.height - height) / 2,
+                    style: frame.height > height
+                        ? BorderStyle.solid
+                        : BorderStyle.none,
+                  ),
+                  vertical: BorderSide(
+                    color: _background,
+                    width: (frame.width - width) / 2,
+                    style: frame.width > width
+                        ? BorderStyle.solid
+                        : BorderStyle.none,
+                  ),
+                ),
+              ),
+              child: Center(
+                child: SizedBox(width: width, height: height, child: image),
+              ),
+            );
+            return Stack(
+              children: [
+                Positioned.fromRect(
+                  rect: frame,
+                  child: _preset.isCircular
+                      ? ColoredBox(
+                          color: _jpeg ? _background : Colors.transparent,
+                          child: ClipOval(child: fitted),
+                        )
+                      : fitted,
+                ),
+              ],
+            );
+          }
+
+          final crop = _cropRect!;
+          final cropFrame = Rect.fromLTWH(
+            frame.left + crop.left * scale,
+            frame.top + crop.top * scale,
+            crop.width * scale,
+            crop.height * scale,
+          );
+          return Stack(
+            children: [
+              Positioned.fromRect(rect: frame, child: image),
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: CustomPaint(
+                    painter: _CropOverlay(frame, cropFrame, _preset.isCircular),
+                  ),
+                ),
+              ),
+              Positioned.fromRect(
+                rect: Rect.fromCenter(
+                  center: cropFrame.center,
+                  width: math.max(18, cropFrame.width),
+                  height: math.max(18, cropFrame.height),
+                ),
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onPanUpdate: isBusy
+                      ? null
+                      : (event) => _moveCrop(event.delta / scale),
+                ),
+              ),
+              for (final corner in _CropCorner.values)
+                _CropHandle(
+                  corner: corner,
+                  crop: cropFrame,
+                  onDrag: isBusy
+                      ? null
+                      : (delta) => _dragCorner(corner, delta / scale),
+                ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildResult(ProcessedImageItem result) => ListView(
+    padding: const EdgeInsets.all(20),
+    children: [
+      Text(_statusMessage ?? widget.successMessage),
+      const SizedBox(height: 12),
+      Builder(
+        builder: (origin) => ProcessedImageRow(
+          item: result,
+          onSave: isBusy || result.savedCopyPath != null ? null : _saveOne,
+          onShare: isBusy
+              ? null
+              : () => runToolAction(
+                  () => shareEditedImages([result], origin),
+                  failureMessage: 'Unable to share the cropped image.',
+                ),
+        ),
+      ),
+    ],
+  );
 }
 
-enum _CropHandle { topLeft, topRight, bottomLeft, bottomRight }
+enum _CropCorner {
+  topLeft('Top left', Offset(-1, -1)),
+  topRight('Top right', Offset(1, -1)),
+  bottomLeft('Bottom left', Offset(-1, 1)),
+  bottomRight('Bottom right', Offset(1, 1));
 
-class _CropHandleWidget extends StatelessWidget {
-  const _CropHandleWidget({
-    required this.handle,
-    required this.rect,
-    required this.onPanUpdate,
-  });
+  const _CropCorner(this.label, this.direction);
 
-  final _CropHandle handle;
-  final Rect rect;
-  final GestureDragUpdateCallback onPanUpdate;
+  final String label;
 
-  static const double _handleSize = 34;
-  static const double _handleRadius = _handleSize / 2;
+  final Offset direction;
+
+  _CropCorner get opposite => values[values.length - 1 - index];
+
+  Offset point(Rect rect) => Offset(
+    direction.dx < 0 ? rect.left : rect.right,
+    direction.dy < 0 ? rect.top : rect.bottom,
+  );
+}
+
+class _CropHandle extends StatelessWidget {
+  const _CropHandle({required this.corner, required this.crop, this.onDrag});
+
+  final _CropCorner corner;
+  final Rect crop;
+  final ValueChanged<Offset>? onDrag;
 
   @override
   Widget build(BuildContext context) {
-    final position = switch (handle) {
-      _CropHandle.topLeft => rect.topLeft,
-      _CropHandle.topRight => rect.topRight,
-      _CropHandle.bottomLeft => rect.bottomLeft,
-      _CropHandle.bottomRight => rect.bottomRight,
-    };
-
+    const hitSize = 44.0;
+    final point = corner.point(crop);
+    final center =
+        point +
+        Offset(
+          math.max(0, (hitSize + 18 - crop.width) / 2) * corner.direction.dx,
+          math.max(0, (hitSize + 18 - crop.height) / 2) * corner.direction.dy,
+        );
     return Positioned(
-      left: position.dx - _handleRadius,
-      top: position.dy - _handleRadius,
-      child: GestureDetector(
-        onPanUpdate: onPanUpdate,
-        child: Container(
-          width: _handleSize,
-          height: _handleSize,
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(_handleRadius),
-            border: Border.all(color: const Color(0xFF0F172A), width: 1.5),
+      left: center.dx - hitSize / 2,
+      top: center.dy - hitSize / 2,
+      width: hitSize,
+      height: hitSize,
+      child: Semantics(
+        label: '${corner.label} crop handle',
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onPanUpdate: onDrag == null ? null : (event) => onDrag!(event.delta),
+          child: Align(
+            alignment: Alignment(
+              ((point.dx - center.dx) / 16).clamp(-1, 1),
+              ((point.dy - center.dy) / 16).clamp(-1, 1),
+            ),
+            child: Container(
+              width: 12,
+              height: 12,
+              decoration: BoxDecoration(
+                color: Colors.white,
+                shape: BoxShape.circle,
+                border: Border.all(color: const Color(0xFF172030)),
+              ),
+            ),
           ),
         ),
       ),
@@ -965,18 +606,39 @@ class _CropHandleWidget extends StatelessWidget {
   }
 }
 
-class _CropOverlayPainter extends CustomPainter {
-  const _CropOverlayPainter({required this.cropRect, required this.isCircular});
+class _CropOverlay extends CustomPainter {
+  const _CropOverlay(this.frame, this.crop, this.circular);
 
-  final Rect cropRect;
-  final bool isCircular;
-
-  @override
-  void paint(Canvas canvas, Size size) {}
+  final Rect frame;
+  final Rect crop;
+  final bool circular;
 
   @override
-  bool shouldRepaint(covariant _CropOverlayPainter oldDelegate) {
-    return oldDelegate.cropRect != cropRect ||
-        oldDelegate.isCircular != isCircular;
+  void paint(Canvas canvas, Size size) {
+    final outline = Path();
+    if (circular) {
+      outline.addOval(crop);
+    } else {
+      outline.addRect(crop);
+    }
+    final shade = Path.combine(
+      PathOperation.difference,
+      Path()..addRect(frame),
+      outline,
+    );
+    canvas.drawPath(shade, Paint()..color = const Color(0x99000000));
+    canvas.drawPath(
+      outline,
+      Paint()
+        ..color = Colors.white
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.5,
+    );
   }
+
+  @override
+  bool shouldRepaint(_CropOverlay oldDelegate) =>
+      oldDelegate.frame != frame ||
+      oldDelegate.crop != crop ||
+      oldDelegate.circular != circular;
 }

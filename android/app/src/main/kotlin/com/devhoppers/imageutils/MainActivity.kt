@@ -1,6 +1,7 @@
 package com.devhoppers.imageutils
 
 import android.content.ContentValues
+import android.media.MediaScannerConnection
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
@@ -46,6 +47,8 @@ class MainActivity : FlutterActivity() {
                         fileName = fileName,
                         mimeType = mimeType,
                         subDir = subDir,
+                        useGallery = call.argument<Boolean>("useGallery") == true,
+                        preserveExisting = call.argument<Boolean>("preserveExisting") == true,
                     )
                     result.success(savedPath)
                 } catch (error: Exception) {
@@ -59,6 +62,8 @@ class MainActivity : FlutterActivity() {
         fileName: String,
         mimeType: String,
         subDir: String,
+        useGallery: Boolean,
+        preserveExisting: Boolean,
     ): String {
         val source = File(sourcePath)
         if (!source.exists()) {
@@ -67,10 +72,10 @@ class MainActivity : FlutterActivity() {
 
         val useDocuments = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
             mimeType == "application/pdf"
-        val publicDirectory = if (useDocuments) {
-            Environment.DIRECTORY_DOCUMENTS
-        } else {
-            Environment.DIRECTORY_DOWNLOADS
+        val publicDirectory = when {
+            useGallery -> Environment.DIRECTORY_PICTURES
+            useDocuments -> Environment.DIRECTORY_DOCUMENTS
+            else -> Environment.DIRECTORY_DOWNLOADS
         }
         val relativePath = if (subDir.isBlank()) {
             publicDirectory
@@ -87,10 +92,10 @@ class MainActivity : FlutterActivity() {
             }
 
             val resolver = applicationContext.contentResolver
-            val collection = if (useDocuments) {
-                MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-            } else {
-                MediaStore.Downloads.EXTERNAL_CONTENT_URI
+            val collection = when {
+                useGallery -> MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                useDocuments -> MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                else -> MediaStore.Downloads.EXTERNAL_CONTENT_URI
             }
             val uri = resolver.insert(collection, values)
                 ?: throw IOException("Failed to create MediaStore entry in $relativePath")
@@ -110,18 +115,41 @@ class MainActivity : FlutterActivity() {
                 throw error
             }
 
-            return "$relativePath/$fileName"
+            val actualName = runCatching {
+                resolver.query(uri, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), null, null, null)
+                    ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+            }.getOrNull() ?: fileName
+            return "$relativePath/$actualName"
         }
 
-        val downloadsRoot =
-            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-        val targetDir = if (subDir.isBlank()) downloadsRoot else File(downloadsRoot, subDir)
+        val publicRoot = Environment.getExternalStoragePublicDirectory(publicDirectory)
+        val targetDir = if (subDir.isBlank()) publicRoot else File(publicRoot, subDir)
         if (!targetDir.exists() && !targetDir.mkdirs()) {
             throw IOException("Unable to create directory: ${targetDir.path}")
         }
 
-        val target = File(targetDir, fileName)
-        source.copyTo(target, overwrite = true)
+        var target = File(targetDir, fileName)
+        if (preserveExisting) {
+            val stem = fileName.substringBeforeLast('.')
+            val extension = fileName.removePrefix(stem)
+            var suffix = 2
+            while (!target.createNewFile()) {
+                target = File(targetDir, "${stem}_${suffix++}$extension")
+            }
+            try {
+                target.outputStream().use { output ->
+                    FileInputStream(source).use { input -> input.copyTo(output) }
+                }
+            } catch (error: Exception) {
+                target.delete()
+                throw error
+            }
+        } else {
+            source.copyTo(target, overwrite = true)
+        }
+        if (useGallery) {
+            MediaScannerConnection.scanFile(this, arrayOf(target.absolutePath), arrayOf(mimeType), null)
+        }
         return target.absolutePath
     }
 }
