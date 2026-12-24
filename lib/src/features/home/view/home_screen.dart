@@ -49,6 +49,11 @@ class HomeScreen extends StatelessWidget {
                 onTap: () => _open(context, AppRoutes.crop),
               ),
               _MenuTile(
+                title: 'Image Info',
+                icon: Icons.info_outline,
+                onTap: () => _open(context, AppRoutes.imageInfo),
+              ),
+              _MenuTile(
                 title: 'Resize',
                 icon: Icons.photo_size_select_large_outlined,
                 onTap: () => _open(context, AppRoutes.resize),
@@ -159,7 +164,7 @@ class HomeScreen extends StatelessWidget {
                       width: itemWidth,
                       child: _ToolCard(
                         title: 'Crop',
-                        description: 'Crop images to a chosen ratio.',
+                        description: 'Crop, rotate, or flip an image.',
                         icon: Icons.crop_outlined,
                         onTap: () => _open(context, AppRoutes.crop),
                       ),
@@ -171,6 +176,15 @@ class HomeScreen extends StatelessWidget {
                         description: 'Resize images by dimensions.',
                         icon: Icons.photo_size_select_large_outlined,
                         onTap: () => _open(context, AppRoutes.resize),
+                      ),
+                    ),
+                    SizedBox(
+                      width: itemWidth,
+                      child: _ToolCard(
+                        title: 'Image Info',
+                        description: 'View file details and EXIF metadata.',
+                        icon: Icons.info_outline,
+                        onTap: () => _open(context, AppRoutes.imageInfo),
                       ),
                     ),
                   ],

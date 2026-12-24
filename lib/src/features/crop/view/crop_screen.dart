@@ -35,6 +35,8 @@ class _CropScreenState extends State<CropScreen>
       : CropPreset.square;
 
   _Selection? _selection;
+  EditOrientation _orientation = const EditOrientation();
+  Size get _sourceSize => _orientation.displaySize(_selection!.source.size);
   Rect? _cropRect;
   ProcessedImageItem? _result;
   String? _statusMessage;
@@ -68,6 +70,7 @@ class _CropScreenState extends State<CropScreen>
     final previous = _selection;
     setState(() {
       _selection = (file: staged, name: picked.name, source: source);
+      _orientation = const EditOrientation();
       _cropRect = largestCrop(source.size, _preset.aspectRatio);
       _statusMessage = null;
     });
@@ -93,9 +96,10 @@ class _CropScreenState extends State<CropScreen>
           circular: _preset.isCircular,
           jpeg: _jpeg,
           originalName: selection.name,
+          orientation: _orientation,
         );
       } else {
-        final crop = cropPixels(_cropRect!, selection.source.size);
+        final crop = cropPixels(_cropRect!, _sourceSize);
         result = await _service.cropImageByBounds(
           imageFile: selection.file,
           x: crop.x,
@@ -106,6 +110,7 @@ class _CropScreenState extends State<CropScreen>
           jpeg: _jpeg,
           background: _background,
           originalName: selection.name,
+          orientation: _orientation,
         );
       }
     } on ConversionInputIssue catch (issue) {
@@ -145,6 +150,14 @@ class _CropScreenState extends State<CropScreen>
     });
   }, failureMessage: 'Unable to save the $_imageLabel.');
 
+  void _changeOrientation(EditOrientation orientation, {bool recenter = true}) {
+    setState(() {
+      _orientation = orientation;
+      if (recenter) _cropRect = largestCrop(_sourceSize, _preset.aspectRatio);
+      _statusMessage = null;
+    });
+  }
+
   void _selectPreset(CropPreset preset) {
     if (_preset == preset) return;
     setState(() {
@@ -153,13 +166,13 @@ class _CropScreenState extends State<CropScreen>
       if (preset == CropPreset.free) {
         _pad = false;
       } else {
-        _cropRect = largestCrop(_selection!.source.size, preset.aspectRatio);
+        _cropRect = largestCrop(_sourceSize, preset.aspectRatio);
       }
     });
   }
 
   void _moveCrop(Offset delta) {
-    final source = _selection!.source.size;
+    final source = _sourceSize;
     final crop = _cropRect!;
     setState(
       () => _cropRect = Rect.fromLTWH(
@@ -175,7 +188,7 @@ class _CropScreenState extends State<CropScreen>
   }
 
   void _dragCorner(_CropCorner corner, Offset delta) {
-    final source = _selection!.source.size;
+    final source = _sourceSize;
     final crop = _cropRect!;
     final anchor = corner.opposite.point(crop);
     final moved = corner.point(crop) + delta;
@@ -218,7 +231,7 @@ class _CropScreenState extends State<CropScreen>
     final result = _result;
     final selection = _selection;
     final padding = selection != null && _pad
-        ? paddedDimensions(selection.source.size, _preset.aspectRatio!)
+        ? paddedDimensions(_sourceSize, _preset.aspectRatio!)
         : null;
     return PopScope(
       canPop: !isBusy && result == null,
@@ -247,7 +260,7 @@ class _CropScreenState extends State<CropScreen>
           child: result == null ? _buildEditor(padding) : _buildResult(result),
         ),
         bottomNavigationBar: result == null && selection != null
-            ? _buildCropAction(selection, padding)
+            ? _buildCropAction(padding)
             : null,
       ),
     );
@@ -312,17 +325,14 @@ class _CropScreenState extends State<CropScreen>
     label: Text(_selection == null ? 'Choose image' : 'Choose another image'),
   );
 
-  Widget _buildCropAction(
-    _Selection selection,
-    ({PixelSize canvas, PixelSize content})? padding,
-  ) {
+  Widget _buildCropAction(({PixelSize canvas, PixelSize content})? padding) {
     final PixelSize size;
     if (widget._passport) {
       size = (width: passportPhotoWidth, height: passportPhotoHeight);
     } else if (padding != null) {
       size = padding.canvas;
     } else {
-      final crop = cropPixels(_cropRect!, selection.source.size);
+      final crop = cropPixels(_cropRect!, _sourceSize);
       size = (width: crop.width, height: crop.height);
     }
     final validSize = isValidOutputSize(size.width, size.height);
@@ -369,11 +379,59 @@ class _CropScreenState extends State<CropScreen>
         const SizedBox(height: 12),
         if (widget._passport)
           const Text('Drag the frame to move it. Drag a corner to resize it.')
-        else
+        else ...[
+          _buildOrientationControls(),
           ..._buildCropOptions(),
+        ],
       ],
     );
   }
+
+  Widget _buildOrientationControls() => Wrap(
+    children: [
+      IconButton(
+        tooltip: 'Rotate left',
+        onPressed: isBusy
+            ? null
+            : () => _changeOrientation(_orientation.rotate(-1)),
+        icon: const Icon(Icons.rotate_left),
+      ),
+      IconButton(
+        tooltip: 'Rotate right',
+        onPressed: isBusy
+            ? null
+            : () => _changeOrientation(_orientation.rotate(1)),
+        icon: const Icon(Icons.rotate_right),
+      ),
+      IconButton(
+        tooltip: 'Flip horizontally',
+        onPressed: isBusy
+            ? null
+            : () => _changeOrientation(
+                _orientation.mirror(horizontal: true),
+                recenter: false,
+              ),
+        icon: const Icon(Icons.flip),
+      ),
+      IconButton(
+        tooltip: 'Flip vertically',
+        onPressed: isBusy
+            ? null
+            : () => _changeOrientation(
+                _orientation.mirror(horizontal: false),
+                recenter: false,
+              ),
+        icon: const RotatedBox(quarterTurns: 1, child: Icon(Icons.flip)),
+      ),
+      IconButton(
+        tooltip: 'Reset orientation',
+        onPressed: isBusy || _orientation.isIdentity
+            ? null
+            : () => _changeOrientation(const EditOrientation()),
+        icon: const Icon(Icons.restart_alt),
+      ),
+    ],
+  );
 
   List<Widget> _buildCropOptions() => [
     const Text('Aspect ratio', style: TextStyle(fontWeight: FontWeight.w600)),
@@ -407,6 +465,16 @@ class _CropScreenState extends State<CropScreen>
                 _statusMessage = null;
               }),
       ),
+    if (_preset == CropPreset.free)
+      TextButton(
+        onPressed: isBusy
+            ? null
+            : () => setState(() {
+                _cropRect = largestCrop(_sourceSize, null);
+                _statusMessage = null;
+              }),
+        child: const Text('Use full image'),
+      ),
     EditOutputControls(
       jpeg: _jpeg,
       background: _background,
@@ -422,7 +490,7 @@ class _CropScreenState extends State<CropScreen>
     _Selection selection,
     ({PixelSize canvas, PixelSize content})? padding,
   ) {
-    final source = selection.source.size;
+    final source = _sourceSize;
     final canvas = padding?.canvas;
     final displaySize = canvas == null
         ? source
@@ -446,7 +514,14 @@ class _CropScreenState extends State<CropScreen>
           );
           final preview = TickerMode(
             enabled: !selection.source.multipleFrames,
-            child: ImageFilePreview(selection.file, fit: BoxFit.fill),
+            child: Transform.scale(
+              scaleX: _orientation.flipHorizontal ? -1 : 1,
+              scaleY: _orientation.flipVertical ? -1 : 1,
+              child: RotatedBox(
+                quarterTurns: _orientation.quarterTurns,
+                child: ImageFilePreview(selection.file, fit: BoxFit.fill),
+              ),
+            ),
           );
           final image = _jpeg || widget._passport
               ? ColoredBox(color: _background, child: preview)

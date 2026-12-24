@@ -3,6 +3,36 @@ import 'dart:ui';
 
 import 'package:imageeditor/src/core/image/image_dimensions.dart';
 
+class EditOrientation {
+  const EditOrientation({
+    this.quarterTurns = 0,
+    this.flipHorizontal = false,
+    this.flipVertical = false,
+  });
+
+  final int quarterTurns;
+  final bool flipHorizontal;
+  final bool flipVertical;
+
+  bool get isIdentity =>
+      quarterTurns % 4 == 0 && !flipHorizontal && !flipVertical;
+
+  Size displaySize(Size source) =>
+      quarterTurns.isOdd ? Size(source.height, source.width) : source;
+
+  EditOrientation rotate(int direction) => EditOrientation(
+    quarterTurns: (quarterTurns + direction) % 4,
+    flipHorizontal: flipVertical,
+    flipVertical: flipHorizontal,
+  );
+
+  EditOrientation mirror({required bool horizontal}) => EditOrientation(
+    quarterTurns: quarterTurns,
+    flipHorizontal: horizontal ? !flipHorizontal : flipHorizontal,
+    flipVertical: horizontal ? flipVertical : !flipVertical,
+  );
+}
+
 enum ResizeMode {
   fit('Fit within'),
   fill('Fill and crop'),

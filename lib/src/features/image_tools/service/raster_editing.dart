@@ -252,6 +252,7 @@ RasterResult renderRasterEdit(
     String input,
     String output,
     RasterEdit edit,
+    EditOrientation orientation,
     bool circular,
     bool jpeg,
     int backgroundArgb,
@@ -259,8 +260,14 @@ RasterResult renderRasterEdit(
   job,
 ) {
   final (bytes, decoder, info) = readImageInput(job.input, forEditing: true);
-  final source = decodeFirstEditFrame(decoder, info);
   try {
+    var source = decodeFirstEditFrame(decoder, info);
+    final orientation = job.orientation;
+    if (orientation.quarterTurns % 4 != 0) {
+      source = img.copyRotate(source, angle: orientation.quarterTurns * 90);
+    }
+    if (orientation.flipHorizontal) img.flipHorizontal(source);
+    if (orientation.flipVertical) img.flipVertical(source);
     var edited = job.edit.render(source);
     if (job.circular) {
       if (edited.width != edited.height) throw ConversionInputIssue.invalidCrop;

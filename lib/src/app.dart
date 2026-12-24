@@ -4,6 +4,7 @@ import 'package:imageeditor/src/features/compressor/view/compressor_screen.dart'
 import 'package:imageeditor/src/features/convert/view/convert_screen.dart';
 import 'package:imageeditor/src/features/crop/view/crop_screen.dart';
 import 'package:imageeditor/src/features/home/view/home_screen.dart';
+import 'package:imageeditor/src/features/image_info/view/image_info_screen.dart';
 import 'package:imageeditor/src/features/image_tools/model/output_format.dart';
 import 'package:imageeditor/src/features/merge/view/merge_screen.dart';
 import 'package:imageeditor/src/features/round_corners/view/round_corners_screen.dart';
@@ -16,6 +17,7 @@ class AppRoutes {
   static const convert = '/convert';
   static const imageToPdf = '/image-to-pdf';
   static const crop = '/crop';
+  static const imageInfo = '/image-info';
   static const resize = '/resize';
   static const mergeImages = '/merge-images';
   static const collage = '/collage';
@@ -60,6 +62,11 @@ class ImageCompressorApp extends StatelessWidget {
             return MaterialPageRoute<void>(
               builder: (_) =>
                   const ConvertScreen(initialFormat: OutputFormat.pdf),
+              settings: settings,
+            );
+          case AppRoutes.imageInfo:
+            return MaterialPageRoute<void>(
+              builder: (_) => const ImageInfoScreen(),
               settings: settings,
             );
           case AppRoutes.crop:

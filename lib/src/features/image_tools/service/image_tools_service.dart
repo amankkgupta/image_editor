@@ -203,6 +203,7 @@ class ImageToolsService {
     bool circular = false,
     bool jpeg = false,
     String? originalName,
+    EditOrientation orientation = const EditOrientation(),
   }) async {
     if (!aspectRatio.isFinite ||
         aspectRatio < 1 / maxOutputEdge ||
@@ -214,6 +215,7 @@ class ImageToolsService {
       imageFile,
       PadEdit(aspectRatio, backgroundColor.toARGB32()),
       originalName: originalName,
+      orientation: orientation,
       circular: circular,
       jpeg: jpeg,
       background: backgroundColor,
@@ -230,6 +232,7 @@ class ImageToolsService {
     bool jpeg = false,
     Color background = const Color(0xFFFFFFFF),
     String? originalName,
+    EditOrientation orientation = const EditOrientation(),
   }) async {
     if (!isValidOutputSize(width, height) ||
         x < 0 ||
@@ -241,6 +244,7 @@ class ImageToolsService {
       imageFile,
       CropEdit(bounds: (x: x, y: y, width: width, height: height)),
       originalName: originalName,
+      orientation: orientation,
       circular: circular,
       jpeg: jpeg,
       background: background,
@@ -277,6 +281,7 @@ class ImageToolsService {
   Future<ProcessedImageItem> _processEdit(
     File source,
     RasterEdit edit, {
+    EditOrientation orientation = const EditOrientation(),
     String? originalName,
     bool circular = false,
     bool jpeg = false,
@@ -291,6 +296,7 @@ class ImageToolsService {
         input: source.path,
         output: pending.path,
         edit: edit,
+        orientation: orientation,
         circular: circular,
         jpeg: jpeg,
         backgroundArgb: background.toARGB32(),

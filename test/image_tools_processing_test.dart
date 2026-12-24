@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:imageeditor/src/core/storage/image_workspace.dart';
+import 'package:imageeditor/src/features/image_info/service/image_info_service.dart';
 import 'package:imageeditor/src/features/image_tools/model/crop_preset.dart';
 import 'package:imageeditor/src/features/image_tools/model/edit_geometry.dart';
 import 'package:imageeditor/src/features/image_tools/model/output_format.dart';
@@ -97,6 +98,135 @@ void main() {
       expect(jpeg.getPixel(10, 10).r, greaterThan(200));
     },
   );
+
+  test(
+    'Crop exports the requested orientation in display coordinates',
+    () async {
+      final input = img.Image(width: 3, height: 2, numChannels: 4);
+      for (final pixel in input) {
+        pixel.setRgba(1 + pixel.x + pixel.y * 3, 0, 0, 200);
+      }
+      await source.writeAsBytes(img.encodePng(input));
+      const orientation = EditOrientation();
+      for (final (transform, width, height, expected) in [
+        (orientation.rotate(1), 2, 3, [4, 1, 5, 2, 6, 3]),
+        (orientation.rotate(-1), 2, 3, [3, 6, 2, 5, 1, 4]),
+        (orientation.mirror(horizontal: true), 3, 2, [3, 2, 1, 6, 5, 4]),
+        (orientation.mirror(horizontal: false), 3, 2, [4, 5, 6, 1, 2, 3]),
+        (
+          orientation.mirror(horizontal: true).rotate(1),
+          2,
+          3,
+          [6, 3, 5, 2, 4, 1],
+        ),
+      ]) {
+        final raster = await pixels(
+          await service.cropImageByBounds(
+            imageFile: source,
+            x: 0,
+            y: 0,
+            width: width,
+            height: height,
+            orientation: transform,
+          ),
+        );
+        expect((raster.width, raster.height), (width, height));
+        expect(raster.map((pixel) => pixel.r), expected);
+      }
+      final padded = await pixels(
+        await service.cropImageFitToAspectRatio(
+          imageFile: source,
+          aspectRatio: 1,
+          backgroundColor: const Color(0xFF000000),
+          orientation: orientation.rotate(1),
+        ),
+      );
+      expect((padded.width, padded.height), (3, 3));
+      expect(padded.getPixel(0, 2).r, 6);
+    },
+  );
+
+  test(
+    'Image Info inspects content and displays EXIF when available',
+    () async {
+      final input = img.Image(width: 24, height: 16);
+      input.exif.imageIfd
+        ..orientation = 6
+        ..['Make'] = 'Test Camera';
+      input.exif.exifIfd['DateTimeOriginal'] = '2026:01:02 03:04:05';
+      final jpeg = img.encodeJpg(input);
+      await source.writeAsBytes(jpeg);
+      final details = await inspectImage(source.path);
+      expect(details.format, 'JPEG');
+      expect(details.dimensions, (width: 16, height: 24));
+      expect(details.bytes, jpeg.length);
+      expect(details.exif['Camera make'], 'Test Camera');
+      expect(details.exif['Capture date'], '2026:01:02 03:04:05');
+      expect(details.exif, isNot(contains('GPS coordinates')));
+
+      input.exif.gpsIfd
+        ..[0x01] = img.IfdValueAscii('N')
+        ..[0x02] = img.IfdValueRational.list([
+          img.Rational(12, 1),
+          img.Rational(30, 1),
+          img.Rational(0, 1),
+        ])
+        ..[0x03] = img.IfdValueAscii('W')
+        ..[0x04] = img.IfdValueRational.list([
+          img.Rational(42, 1),
+          img.Rational(15, 1),
+          img.Rational(0, 1),
+        ]);
+      await source.writeAsBytes(img.encodeJpg(input));
+      expect(
+        (await inspectImage(source.path)).exif['GPS coordinates'],
+        '12.500000° N, 42.250000° W',
+      );
+
+      await source.writeAsBytes(img.encodePng(img.Image(width: 2, height: 3)));
+      expect((await inspectImage(source.path)).exif, isEmpty);
+      await source.writeAsString('Not an image');
+      await expectLater(
+        inspectImage(source.path),
+        throwsA(ConversionInputIssue.unsupported),
+      );
+    },
+  );
+
+  test('Crop applies its rotation after EXIF orientation', () async {
+    final input = img.Image(width: 48, height: 24);
+    img.fillRect(
+      input,
+      x1: 0,
+      y1: 0,
+      x2: 23,
+      y2: 23,
+      color: img.ColorRgb8(255, 0, 0),
+    );
+    img.fillRect(
+      input,
+      x1: 24,
+      y1: 0,
+      x2: 47,
+      y2: 23,
+      color: img.ColorRgb8(0, 0, 255),
+    );
+    input.exif.imageIfd.orientation = 6;
+    await source.writeAsBytes(img.encodeJpg(input));
+    final output = await pixels(
+      await service.cropImageByBounds(
+        imageFile: source,
+        x: 0,
+        y: 0,
+        width: 48,
+        height: 24,
+        orientation: const EditOrientation(quarterTurns: 1),
+      ),
+    );
+    expect((output.width, output.height), (48, 24));
+    expect(output.getPixel(4, 12).b, greaterThan(200));
+    expect(output.getPixel(43, 12).r, greaterThan(200));
+  });
 
   test('metadata dimensions match the display orientation', () async {
     expect(await service.getImageDimensions(source), const Size(160, 100));

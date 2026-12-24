@@ -142,6 +142,48 @@ void main() {
     },
   );
 
+  testWidgets('Crop rotates a full image and keeps edits on return', (
+    tester,
+  ) async {
+    setViewport(tester, const Size(390, 700));
+    await select(tester, 'Crop', [png('rotate', 160, 100)]);
+    await tester.tap(find.byTooltip('Rotate right'));
+    await tester.pumpAndSettle();
+    await tap(tester, 'Free');
+    await tester.pumpAndSettle();
+    await tap(tester, 'Use full image');
+    await waitFor(tester, 'Output 100 × 160 px');
+    await tap(tester, 'Crop image');
+    await waitFor(tester, 'Cropped Image');
+    final card = tester.widget<ImageResultCard>(find.byType(ImageResultCard));
+    final image = img.decodeImage(card.file.readAsBytesSync())!;
+    expect((image.width, image.height), (100, 160));
+    await tester.tap(find.byTooltip('Back'));
+    await waitFor(tester, 'Output 100 × 160 px');
+    await closeTool(tester);
+  });
+
+  testWidgets('Image Info opens from home and keeps details on invalid input', (
+    tester,
+  ) async {
+    setViewport(tester, const Size(390, 700));
+    var input = png('details', 160, 100);
+    messenger.setMockMethodCallHandler(picker, (_) async => input.path);
+    await tester.pumpWidget(const ImageCompressorApp());
+    await tap(tester, 'Image Info');
+    await tester.pumpAndSettle();
+    await tap(tester, 'Choose image');
+    await waitFor(tester, 'EXIF');
+    expect(find.text('160 × 100 px'), findsOneWidget);
+    expect(find.text('No supported EXIF details found.'), findsOneWidget);
+
+    input = File('${directory.path}/broken.png')..writeAsStringSync('invalid');
+    await tap(tester, 'Choose another image');
+    await waitFor(tester, 'Unsupported or damaged image.');
+    expect(find.text('160 × 100 px'), findsOneWidget);
+    await closeTool(tester);
+  });
+
   testWidgets('Passport Size locks the editor and saves and shares the JPG', (
     tester,
   ) async {
@@ -149,6 +191,7 @@ void main() {
     final input = png('portrait', 160, 100);
     await select(tester, 'Passport Size', [input]);
     expect(find.byType(ChoiceChip), findsNothing);
+    expect(find.byTooltip('Rotate right'), findsNothing);
     expect(find.text('Pad to aspect ratio'), findsNothing);
     expect(find.text('Output format'), findsNothing);
     expect(find.text('630 × 810 px · JPG'), findsOneWidget);
