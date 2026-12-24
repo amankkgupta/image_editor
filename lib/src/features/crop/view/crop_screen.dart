@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 
@@ -8,6 +9,7 @@ import 'package:imageeditor/src/features/image_tools/model/crop_preset.dart';
 import 'package:imageeditor/src/features/image_tools/model/processed_image_item.dart';
 import 'package:imageeditor/src/features/image_tools/service/image_tools_service.dart';
 import 'package:imageeditor/src/features/image_tools/view/tool_result_widgets.dart';
+import 'package:imageeditor/src/features/image_tools/view/tool_action_state.dart';
 import 'package:share_plus/share_plus.dart';
 
 class CropScreen extends StatefulWidget {
@@ -36,7 +38,8 @@ class CropScreen extends StatefulWidget {
   State<CropScreen> createState() => _CropScreenState();
 }
 
-class _CropScreenState extends State<CropScreen> {
+class _CropScreenState extends State<CropScreen>
+    with ToolActionState<CropScreen> {
   static const _backgroundColors = <Color>[
     Color(0xFF000000),
     Color(0xFFFFFFFF),
@@ -48,7 +51,7 @@ class _CropScreenState extends State<CropScreen> {
   ];
 
   final _picker = ImagePicker();
-  final _service = ImageToolsService();
+  late final _service = ImageToolsService(workspace: workspace);
 
   File? _selectedImage;
   Size? _imageSize;
@@ -57,7 +60,6 @@ class _CropScreenState extends State<CropScreen> {
   late CropPreset _preset;
   ProcessedImageItem? _result;
   String? _statusMessage;
-  bool _isProcessing = false;
   bool _showCompletedPage = false;
   bool _fitToAspectRatio = false;
   Color _backgroundColor = _backgroundColors.first;
@@ -68,27 +70,26 @@ class _CropScreenState extends State<CropScreen> {
     _preset = widget.initialPreset;
   }
 
-  Future<void> _pickImage() async {
+  Future<void> _pickImage() => runToolAction(() async {
     final image = await _picker.pickImage(source: ImageSource.gallery);
-    if (image == null) return;
-
+    if (!mounted || image == null) return;
     final stagedFile = await _service.stagePickedImage(File(image.path));
     if (stagedFile == null) {
-      if (!mounted) return;
-      setState(() => _statusMessage = 'Unable to load that image.');
-      return;
-    }
-
-    final imageSize = await _service.getImageDimensions(stagedFile);
-    if (imageSize == null) {
-      if (await stagedFile.exists()) {
-        await stagedFile.delete();
+      if (mounted) {
+        setState(() => _statusMessage = 'Unable to load that image.');
       }
-      if (!mounted) return;
-      setState(() => _statusMessage = 'Unable to load that image.');
       return;
     }
-
+    final imageSize = await _service.getImageDimensions(stagedFile);
+    if (!mounted || imageSize == null) {
+      await workspace.discard(stagedFile.path);
+      if (mounted) {
+        setState(() => _statusMessage = 'Unable to load that image.');
+      }
+      return;
+    }
+    final previousSource = _selectedImage;
+    final previousResult = _result;
     setState(() {
       _selectedImage = stagedFile;
       _imageSize = imageSize;
@@ -98,31 +99,30 @@ class _CropScreenState extends State<CropScreen> {
       _statusMessage = null;
       _showCompletedPage = false;
     });
-  }
+    await workspace.discard(previousSource?.path);
+    await workspace.discard(previousResult?.processedFilePath);
+  }, failureMessage: 'Unable to select an image.');
 
-  Future<void> _cropImage() async {
+  Future<void> _cropImage() => runToolAction(() async {
     final image = _selectedImage;
     final imageSize = _imageSize;
     final cropRect = _cropRect;
     final imageFrame = _imageFrame;
-
-    if (image == null || imageSize == null || cropRect == null || imageFrame == null) {
+    if (image == null ||
+        imageSize == null ||
+        cropRect == null ||
+        imageFrame == null ||
+        imageFrame.isEmpty) {
       setState(() => _statusMessage = 'Select an image first.');
       return;
     }
-
+    setState(() => _statusMessage = null);
     final scaleX = imageSize.width / imageFrame.width;
     final scaleY = imageSize.height / imageFrame.height;
     final x = ((cropRect.left - imageFrame.left) * scaleX).round();
     final y = ((cropRect.top - imageFrame.top) * scaleY).round();
     final width = (cropRect.width * scaleX).round();
     final height = (cropRect.height * scaleY).round();
-
-    setState(() {
-      _isProcessing = true;
-      _statusMessage = 'Cropping image...';
-    });
-
     final ProcessedImageItem? result;
     if (_fitToAspectRatio && _preset.aspectRatio != null) {
       result = await _service.cropImageFitToAspectRatio(
@@ -141,50 +141,55 @@ class _CropScreenState extends State<CropScreen> {
         circular: _preset.isCircular,
       );
     }
-
     if (!mounted) return;
     setState(() {
       _result = result;
-      _isProcessing = false;
       _statusMessage = result == null ? 'Crop failed.' : widget.successMessage;
       _showCompletedPage = result != null;
     });
-  }
+  }, failureMessage: 'Crop failed. Try another image.');
 
   bool _handleBack() {
+    if (isBusy) return false;
     if (_showCompletedPage) {
+      final previousResult = _result;
       setState(() {
         _showCompletedPage = false;
         _result = null;
         _statusMessage = null;
       });
+      unawaited(workspace.discard(previousResult?.processedFilePath));
       return false;
     }
     return true;
   }
 
-  Future<void> _saveOne() async {
+  Future<void> _saveOne() => runToolAction(() async {
     final result = _result;
     if (result == null) return;
-
     final path = await _service.saveProcessedCopy(result.processedFilePath);
+    if (!mounted) return;
     setState(() {
       _result = result.copyWith(savedCopyPath: path);
       _statusMessage = 'Saved cropped image.';
     });
-  }
+  }, failureMessage: 'Unable to save the cropped image.');
 
-  Future<void> _shareOne() async {
+  Future<void> _shareOne() => runToolAction(() async {
     final result = _result;
     if (result == null) return;
     await Share.shareXFiles([XFile(result.processedFilePath)]);
-  }
+  }, failureMessage: 'Unable to share the cropped image.');
 
   void _onViewportChanged(Size viewportSize) {
+    final selectedImage = _selectedImage;
     final imageSize = _imageSize;
     if (imageSize == null) return;
 
-    final nextFrame = _fitRect(viewportSize: viewportSize, imageSize: imageSize);
+    final nextFrame = _fitRect(
+      viewportSize: viewportSize,
+      imageSize: imageSize,
+    );
     final currentFrame = _imageFrame;
 
     if (currentFrame == nextFrame && _cropRect != null) {
@@ -201,7 +206,7 @@ class _CropScreenState extends State<CropScreen> {
         : null;
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
+      if (!mounted || selectedImage != _selectedImage) return;
       setState(() {
         _imageFrame = nextFrame;
         _cropRect = normalizedCrop == null
@@ -239,10 +244,7 @@ class _CropScreenState extends State<CropScreen> {
   Widget _buildFitPreview() {
     final preview = ColoredBox(
       color: _backgroundColor,
-      child: Image.file(
-        _selectedImage!,
-        fit: BoxFit.contain,
-      ),
+      child: ImageFilePreview(_selectedImage!, fit: BoxFit.contain),
     );
 
     return Center(
@@ -283,7 +285,10 @@ class _CropScreenState extends State<CropScreen> {
 
     final currentPreset = _preset;
     final aspectRatio = currentPreset.aspectRatio;
-    final minSize = math.min(72.0, math.min(imageFrame.width, imageFrame.height) * 0.25);
+    final minSize = math.min(
+      72.0,
+      math.min(imageFrame.width, imageFrame.height) * 0.25,
+    );
     final nextRect = _buildResizedRect(
       current: cropRect,
       bounds: imageFrame,
@@ -307,10 +312,7 @@ class _CropScreenState extends State<CropScreen> {
       // Aspect-ratio resizing is locked to the selected preset; avoid
       // re-detecting a different preset after the clamp.
       if (currentPreset == CropPreset.free) {
-        _preset = _presetForRect(
-          clamped,
-          currentPreset: currentPreset,
-        );
+        _preset = _presetForRect(clamped, currentPreset: currentPreset);
       } else {
         _preset = currentPreset.isCircular ? CropPreset.circle : currentPreset;
       }
@@ -344,31 +346,31 @@ class _CropScreenState extends State<CropScreen> {
     final maxLeft = bounds.right - width;
     final maxTop = bounds.bottom - height;
 
-    final left = rect.left.clamp(bounds.left, math.max(bounds.left, maxLeft)).toDouble();
-    final top = rect.top.clamp(bounds.top, math.max(bounds.top, maxTop)).toDouble();
+    final left = rect.left
+        .clamp(bounds.left, math.max(bounds.left, maxLeft))
+        .toDouble();
+    final top = rect.top
+        .clamp(bounds.top, math.max(bounds.top, maxTop))
+        .toDouble();
 
     return Rect.fromLTWH(left, top, width, height);
   }
 
-  Rect _clampRectPositionToBounds(
-    Rect rect, {
-    required Rect bounds,
-  }) {
+  Rect _clampRectPositionToBounds(Rect rect, {required Rect bounds}) {
     final maxLeft = bounds.right - rect.width;
     final maxTop = bounds.bottom - rect.height;
 
-    final left =
-        rect.left.clamp(bounds.left, math.max(bounds.left, maxLeft)).toDouble();
-    final top =
-        rect.top.clamp(bounds.top, math.max(bounds.top, maxTop)).toDouble();
+    final left = rect.left
+        .clamp(bounds.left, math.max(bounds.left, maxLeft))
+        .toDouble();
+    final top = rect.top
+        .clamp(bounds.top, math.max(bounds.top, maxTop))
+        .toDouble();
 
     return Rect.fromLTWH(left, top, rect.width, rect.height);
   }
 
-  CropPreset _presetForRect(
-    Rect rect, {
-    required CropPreset currentPreset,
-  }) {
+  CropPreset _presetForRect(Rect rect, {required CropPreset currentPreset}) {
     if (currentPreset == CropPreset.free) {
       return CropPreset.free;
     }
@@ -389,10 +391,7 @@ class _CropScreenState extends State<CropScreen> {
     return CropPreset.free;
   }
 
-  Rect _fitRect({
-    required Size viewportSize,
-    required Size imageSize,
-  }) {
+  Rect _fitRect({required Size viewportSize, required Size imageSize}) {
     final scale = math.min(
       viewportSize.width / imageSize.width,
       viewportSize.height / imageSize.height,
@@ -436,8 +435,12 @@ class _CropScreenState extends State<CropScreen> {
     const visualInset = 2.0;
     final safeFrame = frame.deflate(visualInset);
     final frameRatio = safeFrame.width / safeFrame.height;
-    final width = frameRatio > ratio ? safeFrame.height * ratio : safeFrame.width;
-    final height = frameRatio > ratio ? safeFrame.height : safeFrame.width / ratio;
+    final width = frameRatio > ratio
+        ? safeFrame.height * ratio
+        : safeFrame.width;
+    final height = frameRatio > ratio
+        ? safeFrame.height
+        : safeFrame.width / ratio;
 
     return Rect.fromLTWH(
       safeFrame.center.dx - (width / 2),
@@ -459,31 +462,55 @@ class _CropScreenState extends State<CropScreen> {
       switch (handle) {
         case _CropHandle.topLeft:
           return Rect.fromLTRB(
-            (current.left + delta.dx).clamp(bounds.left, current.right - minSize),
-            (current.top + delta.dy).clamp(bounds.top, current.bottom - minSize),
+            (current.left + delta.dx).clamp(
+              bounds.left,
+              current.right - minSize,
+            ),
+            (current.top + delta.dy).clamp(
+              bounds.top,
+              current.bottom - minSize,
+            ),
             current.right,
             current.bottom,
           );
         case _CropHandle.topRight:
           return Rect.fromLTRB(
             current.left,
-            (current.top + delta.dy).clamp(bounds.top, current.bottom - minSize),
-            (current.right + delta.dx).clamp(current.left + minSize, bounds.right),
+            (current.top + delta.dy).clamp(
+              bounds.top,
+              current.bottom - minSize,
+            ),
+            (current.right + delta.dx).clamp(
+              current.left + minSize,
+              bounds.right,
+            ),
             current.bottom,
           );
         case _CropHandle.bottomLeft:
           return Rect.fromLTRB(
-            (current.left + delta.dx).clamp(bounds.left, current.right - minSize),
+            (current.left + delta.dx).clamp(
+              bounds.left,
+              current.right - minSize,
+            ),
             current.top,
             current.right,
-            (current.bottom + delta.dy).clamp(current.top + minSize, bounds.bottom),
+            (current.bottom + delta.dy).clamp(
+              current.top + minSize,
+              bounds.bottom,
+            ),
           );
         case _CropHandle.bottomRight:
           return Rect.fromLTRB(
             current.left,
             current.top,
-            (current.right + delta.dx).clamp(current.left + minSize, bounds.right),
-            (current.bottom + delta.dy).clamp(current.top + minSize, bounds.bottom),
+            (current.right + delta.dx).clamp(
+              current.left + minSize,
+              bounds.right,
+            ),
+            (current.bottom + delta.dy).clamp(
+              current.top + minSize,
+              bounds.bottom,
+            ),
           );
       }
     }
@@ -503,11 +530,13 @@ class _CropScreenState extends State<CropScreen> {
 
     final maxWidth = switch (handle) {
       _CropHandle.topLeft || _CropHandle.bottomLeft => anchor.dx - bounds.left,
-      _CropHandle.topRight || _CropHandle.bottomRight => bounds.right - anchor.dx,
+      _CropHandle.topRight ||
+      _CropHandle.bottomRight => bounds.right - anchor.dx,
     };
     final maxHeight = switch (handle) {
       _CropHandle.topLeft || _CropHandle.topRight => anchor.dy - bounds.top,
-      _CropHandle.bottomLeft || _CropHandle.bottomRight => bounds.bottom - anchor.dy,
+      _CropHandle.bottomLeft ||
+      _CropHandle.bottomRight => bounds.bottom - anchor.dy,
     };
 
     var width = (anchor.dx - movedPoint.dx).abs().clamp(minSize, maxWidth);
@@ -529,29 +558,29 @@ class _CropScreenState extends State<CropScreen> {
 
     return switch (handle) {
       _CropHandle.topLeft => Rect.fromLTWH(
-          anchor.dx - width,
-          anchor.dy - height,
-          width,
-          height,
-        ),
+        anchor.dx - width,
+        anchor.dy - height,
+        width,
+        height,
+      ),
       _CropHandle.topRight => Rect.fromLTWH(
-          anchor.dx,
-          anchor.dy - height,
-          width,
-          height,
-        ),
+        anchor.dx,
+        anchor.dy - height,
+        width,
+        height,
+      ),
       _CropHandle.bottomLeft => Rect.fromLTWH(
-          anchor.dx - width,
-          anchor.dy,
-          width,
-          height,
-        ),
+        anchor.dx - width,
+        anchor.dy,
+        width,
+        height,
+      ),
       _CropHandle.bottomRight => Rect.fromLTWH(
-          anchor.dx,
-          anchor.dy,
-          width,
-          height,
-        ),
+        anchor.dx,
+        anchor.dy,
+        width,
+        height,
+      ),
     };
   }
 
@@ -602,15 +631,13 @@ class _CropScreenState extends State<CropScreen> {
                       const SizedBox(height: 16),
                       Expanded(
                         child: _result == null
-                            ? const ToolPlaceholder(
-                                title: 'Crop failed.',
-                              )
+                            ? const ToolPlaceholder(title: 'Crop failed.')
                             : ListView(
                                 children: [
                                   ProcessedImageRow(
                                     item: _result!,
-                                    onSave: _saveOne,
-                                    onShare: _shareOne,
+                                    onSave: isBusy ? null : _saveOne,
+                                    onShare: isBusy ? null : _shareOne,
                                   ),
                                 ],
                               ),
@@ -629,11 +656,15 @@ class _CropScreenState extends State<CropScreen> {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 FilledButton.icon(
-                                  onPressed: _pickImage,
-                                  icon: const Icon(Icons.add_photo_alternate_outlined),
-                                  label: Text(_selectedImage == null
-                                      ? 'Choose image'
-                                      : 'Choose another image'),
+                                  onPressed: isBusy ? null : _pickImage,
+                                  icon: const Icon(
+                                    Icons.add_photo_alternate_outlined,
+                                  ),
+                                  label: Text(
+                                    _selectedImage == null
+                                        ? 'Choose image'
+                                        : 'Choose another image',
+                                  ),
                                 ),
                                 const SizedBox(height: 14),
                                 Text(
@@ -661,9 +692,7 @@ class _CropScreenState extends State<CropScreen> {
                       const SizedBox(height: 16),
                       Expanded(
                         child: _selectedImage == null
-                            ? ToolPlaceholder(
-                                title: widget.emptyTitle,
-                              )
+                            ? ToolPlaceholder(title: widget.emptyTitle)
                             : Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
@@ -674,7 +703,9 @@ class _CropScreenState extends State<CropScreen> {
                                         padding: const EdgeInsets.all(12),
                                         child: LayoutBuilder(
                                           builder: (context, constraints) {
-                                            _onViewportChanged(constraints.biggest);
+                                            _onViewportChanged(
+                                              constraints.biggest,
+                                            );
 
                                             final imageFrame = _imageFrame;
                                             final cropRect = _cropRect;
@@ -688,7 +719,7 @@ class _CropScreenState extends State<CropScreen> {
                                                 if (!_fitToAspectRatio)
                                                   Positioned.fromRect(
                                                     rect: imageFrame,
-                                                    child: Image.file(
+                                                    child: ImageFilePreview(
                                                       _selectedImage!,
                                                       fit: BoxFit.fill,
                                                     ),
@@ -702,10 +733,13 @@ class _CropScreenState extends State<CropScreen> {
                                                   Positioned.fill(
                                                     child: IgnorePointer(
                                                       child: CustomPaint(
-                                                        painter: _CropOverlayPainter(
-                                                          cropRect: cropRect,
-                                                          isCircular: _preset.isCircular,
-                                                        ),
+                                                        painter:
+                                                            _CropOverlayPainter(
+                                                              cropRect:
+                                                                  cropRect,
+                                                              isCircular: _preset
+                                                                  .isCircular,
+                                                            ),
                                                       ),
                                                     ),
                                                   ),
@@ -713,7 +747,11 @@ class _CropScreenState extends State<CropScreen> {
                                                     rect: cropRect,
                                                     child: GestureDetector(
                                                       onPanUpdate: (details) {
-                                                        _moveCropRect(details.delta);
+                                                        if (!isBusy) {
+                                                          _moveCropRect(
+                                                            details.delta,
+                                                          );
+                                                        }
                                                       },
                                                       child: Container(
                                                         decoration: BoxDecoration(
@@ -721,18 +759,23 @@ class _CropScreenState extends State<CropScreen> {
                                                             color: Colors.white,
                                                             width: 2,
                                                           ),
-                                                          shape: _preset.isCircular
+                                                          shape:
+                                                              _preset.isCircular
                                                               ? BoxShape.circle
-                                                              : BoxShape.rectangle,
+                                                              : BoxShape
+                                                                    .rectangle,
                                                         ),
                                                       ),
                                                     ),
                                                   ),
                                                   ..._CropHandle.values.map(
-                                                    (handle) => _CropHandleWidget(
+                                                    (
+                                                      handle,
+                                                    ) => _CropHandleWidget(
                                                       handle: handle,
                                                       rect: cropRect,
                                                       onPanUpdate: (details) {
+                                                        if (isBusy) return;
                                                         _resizeCropRect(
                                                           handle,
                                                           details.delta,
@@ -765,14 +808,15 @@ class _CropScreenState extends State<CropScreen> {
                                       separatorBuilder: (_, _) =>
                                           const SizedBox(width: 8),
                                       itemBuilder: (context, index) {
-                                        final preset =
-                                            CropPreset.values[index];
+                                        final preset = CropPreset.values[index];
                                         final isSelected = preset == _preset;
                                         return ChoiceChip(
                                           label: Text(preset.label),
                                           selected: isSelected,
-                                          onSelected: (_) =>
-                                              _onPresetSelected(preset),
+                                          onSelected: isBusy
+                                              ? null
+                                              : (_) =>
+                                                    _onPresetSelected(preset),
                                           showCheckmark: false,
                                         );
                                       },
@@ -785,7 +829,9 @@ class _CropScreenState extends State<CropScreen> {
                                       controlAffinity:
                                           ListTileControlAffinity.leading,
                                       value: _fitToAspectRatio,
-                                      onChanged: _onFitToAspectRatioChanged,
+                                      onChanged: isBusy
+                                          ? null
+                                          : _onFitToAspectRatioChanged,
                                       title: const Text(
                                         'Fit to aspect ratio',
                                         style: TextStyle(
@@ -811,13 +857,17 @@ class _CropScreenState extends State<CropScreen> {
                                           separatorBuilder: (_, _) =>
                                               const SizedBox(width: 10),
                                           itemBuilder: (context, index) {
-                                            final color = _backgroundColors[index];
+                                            final color =
+                                                _backgroundColors[index];
                                             final isSelected =
                                                 color == _backgroundColor;
                                             return GestureDetector(
-                                              onTap: () => setState(
-                                                () => _backgroundColor = color,
-                                              ),
+                                              onTap: isBusy
+                                                  ? null
+                                                  : () => setState(
+                                                      () => _backgroundColor =
+                                                          color,
+                                                    ),
                                               child: Container(
                                                 width: 40,
                                                 height: 40,
@@ -826,10 +876,12 @@ class _CropScreenState extends State<CropScreen> {
                                                   shape: BoxShape.circle,
                                                   border: Border.all(
                                                     color: isSelected
-                                                        ? Theme.of(context)
-                                                            .colorScheme
-                                                            .primary
-                                                        : const Color(0xFFCBD5E1),
+                                                        ? Theme.of(
+                                                            context,
+                                                          ).colorScheme.primary
+                                                        : const Color(
+                                                            0xFFCBD5E1,
+                                                          ),
                                                     width: isSelected ? 3 : 1.5,
                                                   ),
                                                 ),
@@ -844,14 +896,13 @@ class _CropScreenState extends State<CropScreen> {
                                   SizedBox(
                                     width: double.infinity,
                                     child: FilledButton(
-                                      onPressed:
-                                          _isProcessing ? null : _cropImage,
+                                      onPressed: isBusy ? null : _cropImage,
                                       child: Padding(
                                         padding: const EdgeInsets.symmetric(
                                           vertical: 14,
                                         ),
                                         child: Text(
-                                          _isProcessing
+                                          isBusy
                                               ? widget.processingLabel
                                               : widget.actionLabel,
                                         ),
@@ -870,12 +921,7 @@ class _CropScreenState extends State<CropScreen> {
   }
 }
 
-enum _CropHandle {
-  topLeft,
-  topRight,
-  bottomLeft,
-  bottomRight,
-}
+enum _CropHandle { topLeft, topRight, bottomLeft, bottomRight }
 
 class _CropHandleWidget extends StatelessWidget {
   const _CropHandleWidget({
@@ -920,10 +966,7 @@ class _CropHandleWidget extends StatelessWidget {
 }
 
 class _CropOverlayPainter extends CustomPainter {
-  const _CropOverlayPainter({
-    required this.cropRect,
-    required this.isCircular,
-  });
+  const _CropOverlayPainter({required this.cropRect, required this.isCircular});
 
   final Rect cropRect;
   final bool isCircular;

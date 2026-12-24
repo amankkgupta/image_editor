@@ -1,5 +1,64 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:imageeditor/src/features/image_tools/model/processed_image_item.dart';
+
+Widget imagePreviewError(
+  BuildContext context,
+  Object error,
+  StackTrace? stackTrace,
+) {
+  return const Center(
+    child: Icon(
+      Icons.broken_image_outlined,
+      semanticLabel: 'Unable to preview image',
+    ),
+  );
+}
+
+/// Displays a file at screen resolution instead of caching its full-size pixels.
+/// The underlying file remains unchanged for processing, saving and sharing.
+class ImageFilePreview extends StatelessWidget {
+  const ImageFilePreview(
+    this.file, {
+    super.key,
+    this.width,
+    this.height,
+    this.fit = BoxFit.cover,
+  });
+
+  final File file;
+  final double? width;
+  final double? height;
+  final BoxFit fit;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final pixelRatio = MediaQuery.devicePixelRatioOf(context);
+        int decodeSize(double? dimension, double bound) {
+          final logical = dimension ?? (bound.isFinite ? bound : 512);
+          // Bound viewport previews as well as small list thumbnails.
+          return (logical * pixelRatio).ceil().clamp(1, 2048);
+        }
+
+        return Image(
+          image: ResizeImage(
+            FileImage(file),
+            width: decodeSize(width, constraints.maxWidth),
+            height: decodeSize(height, constraints.maxHeight),
+            policy: ResizeImagePolicy.fit,
+          ),
+          width: width,
+          height: height,
+          fit: fit,
+          errorBuilder: imagePreviewError,
+        );
+      },
+    );
+  }
+}
 
 class ToolPlaceholder extends StatelessWidget {
   const ToolPlaceholder({super.key, required this.title});
@@ -35,8 +94,8 @@ class ProcessedImageRow extends StatelessWidget {
   });
 
   final ProcessedImageItem item;
-  final VoidCallback onSave;
-  final VoidCallback onShare;
+  final VoidCallback? onSave;
+  final VoidCallback? onShare;
 
   @override
   Widget build(BuildContext context) {
@@ -66,7 +125,7 @@ class ProcessedImageRow extends StatelessWidget {
             children: [
               ClipRRect(
                 borderRadius: BorderRadius.circular(18),
-                child: item.previewBytes == null
+                child: item.processedFilePath.toLowerCase().endsWith('.pdf')
                     ? Container(
                         width: 88,
                         height: 88,
@@ -78,8 +137,8 @@ class ProcessedImageRow extends StatelessWidget {
                           color: Color(0xFF475569),
                         ),
                       )
-                    : Image.memory(
-                        item.previewBytes!,
+                    : ImageFilePreview(
+                        File(item.processedFilePath),
                         width: 88,
                         height: 88,
                         fit: BoxFit.cover,
@@ -156,7 +215,10 @@ class ProcessedImageRow extends StatelessWidget {
     );
   }
 
-  String _buildConvertedFileName(String originalPath, String convertedExtension) {
+  String _buildConvertedFileName(
+    String originalPath,
+    String convertedExtension,
+  ) {
     final fileNameParts = originalPath.split('/').last.split('.');
     final baseName = fileNameParts.length > 1
         ? fileNameParts.sublist(0, fileNameParts.length - 1).join('.')

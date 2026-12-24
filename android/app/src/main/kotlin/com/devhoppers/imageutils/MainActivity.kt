@@ -7,6 +7,7 @@ import android.provider.MediaStore
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import io.flutter.plugin.common.StandardMethodCodec
 import java.io.File
 import java.io.FileInputStream
 import java.io.IOException
@@ -16,8 +17,14 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
-            .setMethodCallHandler { call, result ->
+        val messenger = flutterEngine.dartExecutor.binaryMessenger
+        // Copying large images or PDFs must not block the Android UI thread.
+        MethodChannel(
+            messenger,
+            channelName,
+            StandardMethodCodec.INSTANCE,
+            messenger.makeBackgroundTaskQueue(),
+        ).setMethodCallHandler { call, result ->
                 if (call.method != "saveToDownloads") {
                     result.notImplemented()
                     return@setMethodCallHandler
@@ -84,7 +91,9 @@ class MainActivity : FlutterActivity() {
 
                 values.clear()
                 values.put(MediaStore.MediaColumns.IS_PENDING, 0)
-                resolver.update(uri, values, null, null)
+                if (resolver.update(uri, values, null, null) == 0) {
+                    throw IOException("Failed to publish Downloads entry for $fileName")
+                }
             } catch (error: Exception) {
                 resolver.delete(uri, null, null)
                 throw error

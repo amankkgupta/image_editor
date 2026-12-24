@@ -1,5 +1,9 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:imageeditor/src/features/image_tools/view/tool_result_widgets.dart'
+    show ImageFilePreview;
 import 'package:imageeditor/src/app.dart';
 import 'package:imageeditor/src/features/compressor/model/batch_compression_item.dart';
 import 'package:imageeditor/src/features/compressor/model/compression_mode.dart';
@@ -84,10 +88,16 @@ class _PickImageStep extends StatelessWidget {
                         ),
                         const SizedBox(height: 18),
                         FilledButton.icon(
-                          onPressed: viewModel.pickImages,
+                          onPressed: viewModel.isBusy
+                              ? null
+                              : viewModel.pickImages,
                           icon: const Icon(Icons.add_photo_alternate_outlined),
                           label: const Text('Choose images'),
                         ),
+                        if (viewModel.statusMessage != null) ...[
+                          const SizedBox(height: 8),
+                          Text(viewModel.statusMessage!),
+                        ],
                         const SizedBox(height: 18),
                         if (viewModel.hasSelection) ...[
                           Text(
@@ -128,7 +138,7 @@ class _PickImageStep extends StatelessWidget {
               SizedBox(
                 width: double.infinity,
                 child: FilledButton(
-                  onPressed: viewModel.hasSelection
+                  onPressed: viewModel.hasSelection && !viewModel.isBusy
                       ? () {
                           Navigator.of(context).push(
                             MaterialPageRoute<void>(
@@ -216,42 +226,54 @@ class _TargetSizeStepState extends State<_TargetSizeStep> {
                             children: [
                               _ModeOptionCard(
                                 label: 'Target size',
-                                isSelected: viewModel.compressionMode ==
+                                isSelected:
+                                    viewModel.compressionMode ==
                                     CompressionMode.targetSize,
-                                onTap: () => viewModel.updateCompressionMode(
-                                  CompressionMode.targetSize,
-                                ),
+                                onTap: viewModel.isBusy
+                                    ? null
+                                    : () => viewModel.updateCompressionMode(
+                                        CompressionMode.targetSize,
+                                      ),
                               ),
                               _ModeOptionCard(
-                                label: '100% quality',
+                                label: 'Maximum quality',
                                 isSelected:
-                                    viewModel.compressionMode == CompressionMode.auto,
-                                onTap: () => viewModel.updateCompressionMode(
-                                  CompressionMode.auto,
-                                ),
+                                    viewModel.compressionMode ==
+                                    CompressionMode.auto,
+                                onTap: viewModel.isBusy
+                                    ? null
+                                    : () => viewModel.updateCompressionMode(
+                                        CompressionMode.auto,
+                                      ),
                               ),
                               _ModeOptionCard(
                                 label: 'Resolution',
-                                isSelected: viewModel.compressionMode ==
+                                isSelected:
+                                    viewModel.compressionMode ==
                                     CompressionMode.resolution,
-                                onTap: () => viewModel.updateCompressionMode(
-                                  CompressionMode.resolution,
-                                ),
+                                onTap: viewModel.isBusy
+                                    ? null
+                                    : () => viewModel.updateCompressionMode(
+                                        CompressionMode.resolution,
+                                      ),
                               ),
                               _ModeOptionCard(
                                 label: 'Quality',
                                 isSelected:
-                                    viewModel.compressionMode == CompressionMode.quality,
-                                onTap: () => viewModel.updateCompressionMode(
-                                  CompressionMode.quality,
-                                ),
+                                    viewModel.compressionMode ==
+                                    CompressionMode.quality,
+                                onTap: viewModel.isBusy
+                                    ? null
+                                    : () => viewModel.updateCompressionMode(
+                                        CompressionMode.quality,
+                                      ),
                               ),
                             ],
                           ),
                           const SizedBox(height: 18),
                           if (viewModel.compressionMode == CompressionMode.auto)
                             const Text(
-                              'Keep the image at full quality with the lightest processing.',
+                              'Preserve dimensions and use the highest available encoder quality.',
                               style: TextStyle(
                                 height: 1.5,
                                 color: Color(0xFF475569),
@@ -264,10 +286,11 @@ class _TargetSizeStepState extends State<_TargetSizeStep> {
                               children: [
                                 TextField(
                                   controller: _sizeController,
+                                  enabled: !viewModel.isBusy,
                                   keyboardType:
                                       const TextInputType.numberWithOptions(
-                                    decimal: true,
-                                  ),
+                                        decimal: true,
+                                      ),
                                   inputFormatters: [
                                     FilteringTextInputFormatter.allow(
                                       RegExp(r'[0-9.]'),
@@ -292,9 +315,13 @@ class _TargetSizeStepState extends State<_TargetSizeStep> {
                                     ),
                                   ],
                                   selected: {viewModel.sizeUnit},
-                                  onSelectionChanged: (selection) {
-                                    viewModel.updateSizeUnit(selection.first);
-                                  },
+                                  onSelectionChanged: viewModel.isBusy
+                                      ? null
+                                      : (selection) {
+                                          viewModel.updateSizeUnit(
+                                            selection.first,
+                                          );
+                                        },
                                 ),
                               ],
                             ),
@@ -305,6 +332,7 @@ class _TargetSizeStepState extends State<_TargetSizeStep> {
                                 Expanded(
                                   child: TextField(
                                     controller: _widthController,
+                                    enabled: !viewModel.isBusy,
                                     keyboardType: TextInputType.number,
                                     inputFormatters: [
                                       FilteringTextInputFormatter.digitsOnly,
@@ -321,6 +349,7 @@ class _TargetSizeStepState extends State<_TargetSizeStep> {
                                 Expanded(
                                   child: TextField(
                                     controller: _heightController,
+                                    enabled: !viewModel.isBusy,
                                     keyboardType: TextInputType.number,
                                     inputFormatters: [
                                       FilteringTextInputFormatter.digitsOnly,
@@ -335,13 +364,24 @@ class _TargetSizeStepState extends State<_TargetSizeStep> {
                                 ),
                               ],
                             ),
-                          if (viewModel.compressionMode == CompressionMode.quality)
+                          if (viewModel.compressionMode ==
+                              CompressionMode.resolution)
+                            const Padding(
+                              padding: EdgeInsets.only(top: 8),
+                              child: Text(
+                                'Uses the exact width and height. The aspect ratio may change.',
+                              ),
+                            ),
+                          if (viewModel.compressionMode ==
+                              CompressionMode.quality)
                             Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 _QualityPresetControl(
                                   selectedValue: viewModel.qualityPreset,
-                                  onSelected: viewModel.updateQualityPreset,
+                                  onSelected: viewModel.isBusy
+                                      ? null
+                                      : viewModel.updateQualityPreset,
                                 ),
                                 const SizedBox(height: 16),
                                 Text(
@@ -363,10 +403,13 @@ class _TargetSizeStepState extends State<_TargetSizeStep> {
                                       min: 10,
                                       max: 100,
                                       divisions: 18,
-                                      label:
-                                          viewModel.quality.round().toString(),
+                                      label: viewModel.quality
+                                          .round()
+                                          .toString(),
                                       padding: EdgeInsets.zero,
-                                      onChanged: viewModel.updateQuality,
+                                      onChanged: viewModel.isBusy
+                                          ? null
+                                          : viewModel.updateQuality,
                                     ),
                                   ),
                                 ),
@@ -383,30 +426,30 @@ class _TargetSizeStepState extends State<_TargetSizeStep> {
                           SizedBox(
                             width: double.infinity,
                             child: FilledButton(
-                              onPressed: viewModel.isCompressing
+                              onPressed: viewModel.isBusy
                                   ? null
                                   : () async {
-                                      final success =
-                                          await viewModel.compressImage(
-                                        targetSize: _sizeController.text,
-                                        width: _widthController.text,
-                                        height: _heightController.text,
-                                      );
+                                      final success = await viewModel
+                                          .compressImage(
+                                            targetSize: _sizeController.text,
+                                            width: _widthController.text,
+                                            height: _heightController.text,
+                                          );
                                       if (!context.mounted || !success) {
                                         return;
                                       }
 
                                       Navigator.of(context).push(
                                         MaterialPageRoute<void>(
-                                          builder: (_) => _ResultStep(
-                                            viewModel: viewModel,
-                                          ),
+                                          builder: (_) =>
+                                              _ResultStep(viewModel: viewModel),
                                         ),
                                       );
                                     },
                               child: Padding(
-                                padding:
-                                    const EdgeInsets.symmetric(vertical: 14),
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 14,
+                                ),
                                 child: Text(
                                   viewModel.isCompressing
                                       ? 'Compressing...'
@@ -471,7 +514,9 @@ class _ResultStep extends StatelessWidget {
                   children: [
                     Expanded(
                       child: FilledButton.icon(
-                        onPressed: viewModel.saveAllCompressedCopies,
+                        onPressed: viewModel.isBusy
+                            ? null
+                            : viewModel.saveAllCompressedCopies,
                         icon: const Icon(Icons.download_outlined, size: 18),
                         label: const Text('Save all'),
                         style: FilledButton.styleFrom(
@@ -483,7 +528,9 @@ class _ResultStep extends StatelessWidget {
                     const SizedBox(width: 8),
                     Expanded(
                       child: OutlinedButton.icon(
-                        onPressed: viewModel.shareAllCompressedImages,
+                        onPressed: viewModel.isBusy
+                            ? null
+                            : viewModel.shareAllCompressedImages,
                         icon: const Icon(Icons.share_outlined, size: 18),
                         label: const Text('Share all'),
                         style: OutlinedButton.styleFrom(
@@ -522,8 +569,12 @@ class _ResultStep extends StatelessWidget {
                         return _CompressedImageRow(
                           item: item,
                           formatBytes: viewModel.formatBytes,
-                          onShare: () => viewModel.shareCompressedImage(index),
-                          onSave: () => viewModel.saveCompressedCopy(index),
+                          onShare: viewModel.isBusy
+                              ? null
+                              : () => viewModel.shareCompressedImage(index),
+                          onSave: viewModel.isBusy
+                              ? null
+                              : () => viewModel.saveCompressedCopy(index),
                         );
                       },
                     ),
@@ -553,11 +604,7 @@ class _EmptySelectionState extends StatelessWidget {
       ),
       child: const Column(
         children: [
-          Icon(
-            Icons.collections_outlined,
-            size: 48,
-            color: Color(0xFF0F766E),
-          ),
+          Icon(Icons.collections_outlined, size: 48, color: Color(0xFF0F766E)),
           SizedBox(height: 12),
           Text(
             'Your selected images will appear here',
@@ -598,7 +645,7 @@ class _SelectedImageRow extends StatelessWidget {
             children: [
               ClipRRect(
                 borderRadius: BorderRadius.circular(16),
-                child: Image.file(
+                child: ImageFilePreview(
                   item.originalFile,
                   width: 72,
                   height: 72,
@@ -659,8 +706,8 @@ class _CompressedImageRow extends StatelessWidget {
 
   final BatchCompressionItem item;
   final String Function(int bytes) formatBytes;
-  final VoidCallback onShare;
-  final VoidCallback onSave;
+  final VoidCallback? onShare;
+  final VoidCallback? onSave;
 
   @override
   Widget build(BuildContext context) {
@@ -678,19 +725,14 @@ class _CompressedImageRow extends StatelessWidget {
             children: [
               ClipRRect(
                 borderRadius: BorderRadius.circular(18),
-                child: item.compressedBytes != null
-                    ? Image.memory(
-                        item.compressedBytes!,
-                        width: 88,
-                        height: 88,
-                        fit: BoxFit.cover,
-                      )
-                    : Image.file(
-                        item.originalFile,
-                        width: 88,
-                        height: 88,
-                        fit: BoxFit.cover,
-                      ),
+                child: ImageFilePreview(
+                  item.compressedFilePath == null
+                      ? item.originalFile
+                      : File(item.compressedFilePath!),
+                  width: 88,
+                  height: 88,
+                  fit: BoxFit.cover,
+                ),
               ),
               const SizedBox(width: 14),
               Expanded(
@@ -709,7 +751,9 @@ class _CompressedImageRow extends StatelessWidget {
                     const SizedBox(height: 8),
                     Text('Original: ${formatBytes(item.originalSizeBytes)}'),
                     if (item.compressedSizeBytes != null)
-                      Text('Compressed: ${formatBytes(item.compressedSizeBytes!)}'),
+                      Text(
+                        'Compressed: ${formatBytes(item.compressedSizeBytes!)}',
+                      ),
                   ],
                 ),
               ),
@@ -768,14 +812,16 @@ class _ModeOptionCard extends StatelessWidget {
 
   final String label;
   final bool isSelected;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
-    final borderColor =
-        isSelected ? const Color(0xFF0E7490) : const Color(0xFFCBD5E1);
-    final backgroundColor =
-        isSelected ? const Color(0xFFE6FFFB) : const Color(0xFFF8FAFC);
+    final borderColor = isSelected
+        ? const Color(0xFF0E7490)
+        : const Color(0xFFCBD5E1);
+    final backgroundColor = isSelected
+        ? const Color(0xFFE6FFFB)
+        : const Color(0xFFF8FAFC);
 
     return Material(
       color: backgroundColor,
@@ -815,7 +861,7 @@ class _QualityPresetControl extends StatelessWidget {
   });
 
   final String selectedValue;
-  final ValueChanged<String> onSelected;
+  final ValueChanged<String>? onSelected;
 
   @override
   Widget build(BuildContext context) {
@@ -833,7 +879,7 @@ class _QualityPresetControl extends StatelessWidget {
               label: 'Low',
               isSelected: selectedValue == 'low',
               showDivider: true,
-              onTap: () => onSelected('low'),
+              onTap: onSelected == null ? null : () => onSelected!('low'),
             ),
           ),
           Expanded(
@@ -841,7 +887,7 @@ class _QualityPresetControl extends StatelessWidget {
               label: 'Medium',
               isSelected: selectedValue == 'medium',
               showDivider: true,
-              onTap: () => onSelected('medium'),
+              onTap: onSelected == null ? null : () => onSelected!('medium'),
             ),
           ),
           Expanded(
@@ -849,7 +895,7 @@ class _QualityPresetControl extends StatelessWidget {
               label: 'High',
               isSelected: selectedValue == 'high',
               showDivider: false,
-              onTap: () => onSelected('high'),
+              onTap: onSelected == null ? null : () => onSelected!('high'),
             ),
           ),
         ],
@@ -869,7 +915,7 @@ class _QualityPresetSegment extends StatelessWidget {
   final String label;
   final bool isSelected;
   final bool showDivider;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -877,9 +923,7 @@ class _QualityPresetSegment extends StatelessWidget {
       decoration: BoxDecoration(
         color: isSelected ? const Color(0xFFE6FFFB) : const Color(0xFFF8FAFC),
         border: showDivider
-            ? const Border(
-                right: BorderSide(color: Color(0xFFCBD5E1)),
-              )
+            ? const Border(right: BorderSide(color: Color(0xFFCBD5E1)))
             : null,
       ),
       child: Material(

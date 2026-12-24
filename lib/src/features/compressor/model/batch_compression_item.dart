@@ -1,11 +1,9 @@
 import 'dart:io';
-import 'dart:typed_data';
 
 class BatchCompressionItem {
   const BatchCompressionItem({
     required this.originalFile,
     required this.originalSizeBytes,
-    this.compressedBytes,
     this.compressedSizeBytes,
     this.compressedFilePath,
     this.savedCopyPath,
@@ -13,7 +11,6 @@ class BatchCompressionItem {
 
   final File originalFile;
   final int originalSizeBytes;
-  final Uint8List? compressedBytes;
   final int? compressedSizeBytes;
   final String? compressedFilePath;
   final String? savedCopyPath;
@@ -21,7 +18,6 @@ class BatchCompressionItem {
   BatchCompressionItem copyWith({
     File? originalFile,
     int? originalSizeBytes,
-    Uint8List? compressedBytes,
     int? compressedSizeBytes,
     String? compressedFilePath,
     String? savedCopyPath,
@@ -30,7 +26,6 @@ class BatchCompressionItem {
     return BatchCompressionItem(
       originalFile: originalFile ?? this.originalFile,
       originalSizeBytes: originalSizeBytes ?? this.originalSizeBytes,
-      compressedBytes: compressedBytes ?? this.compressedBytes,
       compressedSizeBytes: compressedSizeBytes ?? this.compressedSizeBytes,
       compressedFilePath: compressedFilePath ?? this.compressedFilePath,
       savedCopyPath: clearSavedCopyPath

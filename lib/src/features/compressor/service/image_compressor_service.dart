@@ -1,15 +1,25 @@
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show compute;
 import 'package:flutter_image_compress/flutter_image_compress.dart';
+import 'package:image/image.dart' as img;
+import 'package:imageeditor/src/core/image/image_dimensions.dart';
 import 'package:imageeditor/src/core/storage/public_file_saver.dart';
+import 'package:imageeditor/src/core/storage/image_workspace.dart';
 import 'package:imageeditor/src/features/compressor/model/compression_mode.dart';
 import 'package:imageeditor/src/features/compressor/model/compression_result.dart';
-import 'package:path_provider/path_provider.dart';
-import 'package:saver_gallery/saver_gallery.dart';
 
 class ImageCompressorService {
-  static const _albumName = PublicFileSaver.albumName;
+  ImageCompressorService({ImageWorkspace? workspace})
+    : workspace = workspace ?? ImageWorkspace();
+
+  final ImageWorkspace workspace;
+
+  // The native encoder preserves the source dimensions when both constraints
+  // are at least as large as the image (JPEG's maximum dimension is 65535).
+  static const _originalDimension = 65535;
 
   Future<CompressionResult?> compressImage({
     required File imageFile,
@@ -19,234 +29,235 @@ class ImageCompressorService {
     int? targetHeight,
     int? quality,
   }) async {
-    final originalBytes = await imageFile.length();
-    final outputExtension = switch (mode) {
-      CompressionMode.auto => _normalizedExtension(imageFile.path),
-      CompressionMode.targetSize ||
-      CompressionMode.resolution ||
-      CompressionMode.quality => 'jpg',
-    };
-    final bytes = switch (mode) {
-      CompressionMode.auto => await _cleanMetadataOnly(
-          imageFile: imageFile,
-          originalSizeBytes: originalBytes,
-        ),
-      CompressionMode.targetSize => await _compressToTargetSize(
-          path: imageFile.path,
-          targetBytes: targetBytes!,
-        ),
-      CompressionMode.resolution => await _compressToResolution(
-          path: imageFile.path,
-          targetWidth: targetWidth!,
-          targetHeight: targetHeight!,
-        ),
-      CompressionMode.quality => await _compressByQuality(
-          path: imageFile.path,
-          quality: quality!,
-        ),
-    };
-
-    if (bytes == null) {
+    if (mode == CompressionMode.targetSize &&
+        (targetBytes == null || targetBytes <= 0)) {
+      return null;
+    }
+    if (mode == CompressionMode.resolution &&
+        !isValidOutputSize(targetWidth, targetHeight)) {
+      return null;
+    }
+    if (mode == CompressionMode.quality &&
+        (quality == null || quality < 1 || quality > 100)) {
       return null;
     }
 
-    final savedFile = await _saveCompressedImage(
-      bytes: bytes,
-      extension: outputExtension,
-    );
-
-    return CompressionResult(
-      bytes: bytes,
-      savedFilePath: savedFile.path,
-      originalSizeBytes: originalBytes,
-      compressedSizeBytes: bytes.lengthInBytes,
-      outputExtension: outputExtension,
-    );
-  }
-
-  Future<String> saveCompressedCopy(String sourcePath) async {
-    final sourceFile = File(sourcePath);
-    return _saveExportedImage(sourceFile);
-  }
-
-  Future<File> _saveCompressedImage({
-    required Uint8List bytes,
-    required String extension,
-  }) async {
-    final directory = await getApplicationDocumentsDirectory();
-    final timestamp = DateTime.now().millisecondsSinceEpoch;
-    final path = '${directory.path}/compressed_$timestamp.$extension';
-    final file = File(path);
-    return file.writeAsBytes(bytes, flush: true);
-  }
-
-  Future<String> _saveExportedImage(File sourceFile) async {
-    final timestamp = DateTime.now().millisecondsSinceEpoch;
-    final extension = _normalizedExtension(sourceFile.path);
-    final fileName = 'compressed_copy_$timestamp.$extension';
-
+    final originalBytes = await imageFile.length();
+    final extension = ImageWorkspace.extensionOf(imageFile.path);
+    final format = mode == CompressionMode.auto
+        ? switch (extension) {
+            'png' => CompressFormat.png,
+            'webp' => CompressFormat.webp,
+            'heic' || 'heif' => CompressFormat.heic,
+            _ => CompressFormat.jpeg,
+          }
+        : CompressFormat.jpeg;
+    final outputExtension = switch (format) {
+      CompressFormat.png => 'png',
+      CompressFormat.webp => 'webp',
+      CompressFormat.heic => 'heic',
+      CompressFormat.jpeg => 'jpg',
+    };
+    final output = await workspace.allocate('compressed', outputExtension);
+    var succeeded = false;
     try {
-      final result = await SaverGallery.saveFile(
-        filePath: sourceFile.path,
-        fileName: fileName,
-        androidRelativePath: 'Pictures/$_albumName',
-        skipIfExists: false,
-      );
-      if (_saveSucceeded(result)) {
-        return 'Saved to Pictures/$_albumName';
+      if (mode == CompressionMode.auto) {
+        if (!await _nativeEncode(imageFile, output, format)) return null;
+        // Reuse a matching original file without loading its full contents into Dart.
+        if (await output.length() > originalBytes &&
+            (extension == outputExtension ||
+                (extension == 'jpeg' && outputExtension == 'jpg'))) {
+          await imageFile.copy(output.path);
+        }
+      } else {
+        var request = (
+          input: imageFile.path,
+          output: output.path,
+          mode: mode,
+          targetBytes: targetBytes,
+          width: targetWidth,
+          height: targetHeight,
+          quality: quality,
+        );
+        var result = await compute(_encodeJpeg, request);
+        if (result == _JpegOutcome.unsupported) {
+          // For platform-only formats such as HEIC, stage a native JPEG on disk.
+          final nativeFile = await workspace.allocate('native_input', 'jpg');
+          try {
+            if (!await _nativeEncode(
+              imageFile,
+              nativeFile,
+              CompressFormat.jpeg,
+            )) {
+              return null;
+            }
+            request = (
+              input: nativeFile.path,
+              output: output.path,
+              mode: mode,
+              targetBytes: targetBytes,
+              width: targetWidth,
+              height: targetHeight,
+              quality: quality,
+            );
+            result = await compute(_encodeJpeg, request);
+          } finally {
+            await workspace.discard(nativeFile.path);
+          }
+        }
+        if (result != _JpegOutcome.success) return null;
       }
-    } catch (_) {
-      // Fall back to public Downloads when gallery save fails.
-    }
-
-    try {
-      await PublicFileSaver.saveToDownloads(
-        sourceFile: sourceFile,
-        fileName: fileName,
-      );
-      return 'Saved to Downloads/$_albumName';
-    } catch (_) {
-      final directory =
-          await getDownloadsDirectory() ?? await getApplicationDocumentsDirectory();
-      final imageUtilsDirectory = Directory('${directory.path}/$_albumName');
-      if (!await imageUtilsDirectory.exists()) {
-        await imageUtilsDirectory.create(recursive: true);
+      final size = await output.length();
+      if (size == 0 ||
+          (mode == CompressionMode.targetSize && size > targetBytes!)) {
+        return null;
       }
-
-      final path = '${imageUtilsDirectory.path}/$fileName';
-      final savedFile = await sourceFile.copy(path);
-      return savedFile.path;
+      succeeded = true;
+      return CompressionResult(
+        savedFilePath: output.path,
+        originalSizeBytes: originalBytes,
+        compressedSizeBytes: size,
+        outputExtension: outputExtension,
+      );
+    } finally {
+      if (!succeeded) await workspace.discard(output.path);
     }
   }
 
-  Future<Uint8List?> _cleanMetadataOnly({
-    required File imageFile,
-    required int originalSizeBytes,
-  }) async {
-    final format = _compressFormatForPath(imageFile.path);
-    final cleanedBytes = await FlutterImageCompress.compressWithFile(
-      imageFile.path,
+  Future<bool> _nativeEncode(
+    File source,
+    File target,
+    CompressFormat format,
+  ) async {
+    final encoded = await FlutterImageCompress.compressAndGetFile(
+      source.path,
+      target.path,
       quality: 100,
+      minWidth: _originalDimension,
+      minHeight: _originalDimension,
       format: format,
       keepExif: false,
       autoCorrectionAngle: true,
     );
-
-    if (cleanedBytes == null || cleanedBytes.isEmpty) {
-      return null;
-    }
-
-    if (cleanedBytes.lengthInBytes > originalSizeBytes) {
-      return imageFile.readAsBytes();
-    }
-
-    return cleanedBytes;
+    return encoded != null &&
+        await target.exists() &&
+        await target.length() > 0;
   }
 
-  Future<Uint8List?> _compressToTargetSize({
-    required String path,
-    required int targetBytes,
-  }) async {
-    Uint8List? bestResult;
-    var quality = 95;
-    var minWidth = 2400;
-    var minHeight = 2400;
-
-    for (var attempt = 0; attempt < 12; attempt++) {
-      final result = await FlutterImageCompress.compressWithFile(
-        path,
-        quality: quality,
-        minWidth: minWidth,
-        minHeight: minHeight,
-        format: CompressFormat.jpeg,
-        keepExif: false,
-        autoCorrectionAngle: true,
-      );
-
-      if (result == null || result.isEmpty) {
-        continue;
-      }
-
-      bestResult = result;
-
-      if (result.lengthInBytes <= targetBytes) {
-        return result;
-      }
-
-      if (quality > 35) {
-        quality -= 10;
-      } else {
-        minWidth = (minWidth * 0.85).round().clamp(320, 2400);
-        minHeight = (minHeight * 0.85).round().clamp(320, 2400);
-      }
-    }
-
-    return bestResult;
-  }
-
-  Future<Uint8List?> _compressToResolution({
-    required String path,
-    required int targetWidth,
-    required int targetHeight,
-  }) {
-    return FlutterImageCompress.compressWithFile(
-      path,
-      quality: 95,
-      minWidth: targetWidth,
-      minHeight: targetHeight,
-      format: CompressFormat.jpeg,
-      keepExif: false,
-      autoCorrectionAngle: true,
+  Future<String> saveCompressedCopy(String sourcePath) {
+    return PublicFileSaver.saveCopy(
+      sourceFile: File(sourcePath),
+      fileName: ImageWorkspace.uniqueName(
+        'compressed_copy',
+        ImageWorkspace.extensionOf(sourcePath),
+      ),
     );
   }
+}
 
-  Future<Uint8List?> _compressByQuality({
-    required String path,
-    required int quality,
-  }) {
-    return FlutterImageCompress.compressWithFile(
-      path,
-      quality: quality,
-      format: CompressFormat.jpeg,
-      keepExif: false,
-      autoCorrectionAngle: true,
+typedef _JpegRequest = ({
+  String input,
+  String output,
+  CompressionMode mode,
+  int? targetBytes,
+  int? width,
+  int? height,
+  int? quality,
+});
+
+enum _JpegOutcome { unsupported, impossible, success }
+
+/// Runs decoding, resizing and repeated JPEG encoding in a worker isolate.
+_JpegOutcome _encodeJpeg(_JpegRequest request) {
+  final img.Image? decoded;
+  try {
+    decoded = img.decodeImage(File(request.input).readAsBytesSync(), frame: 0);
+  } catch (_) {
+    return _JpegOutcome.unsupported;
+  }
+  if (decoded == null) return _JpegOutcome.unsupported;
+  final image =
+      decoded.exif.imageIfd.hasOrientation &&
+          decoded.exif.imageIfd.orientation != 1
+      ? img.bakeOrientation(decoded)
+      : decoded;
+  image.exif = img.ExifData();
+
+  final bytes = switch (request.mode) {
+    CompressionMode.targetSize => _fitTargetSize(image, request.targetBytes!),
+    CompressionMode.resolution => _encodeImage(
+      img.copyResize(
+        image,
+        width: request.width!,
+        height: request.height!,
+        interpolation: img.Interpolation.average,
+      ),
+      95,
+    ),
+    CompressionMode.quality => _encodeImage(image, request.quality!),
+    CompressionMode.auto => throw StateError(
+      'Maximum quality uses the native encoder',
+    ),
+  };
+  if (bytes == null || bytes.isEmpty) return _JpegOutcome.impossible;
+  File(request.output).writeAsBytesSync(bytes, flush: true);
+  return _JpegOutcome.success;
+}
+
+Uint8List _encodeImage(img.Image image, int quality) {
+  return img.encodeJpg(image, quality: quality, chroma: img.JpegChroma.yuv420);
+}
+
+Uint8List? _fitTargetSize(img.Image original, int targetBytes) {
+  var image = original;
+  const minimumQuality = 35;
+  const maximumQuality = 95;
+  final encoder = img.JpegEncoder();
+  Uint8List encode(img.Image image, int quality) {
+    encoder.setQuality(quality);
+    return encoder.encode(image, chroma: img.JpegChroma.yuv420);
+  }
+
+  while (true) {
+    // When even low quality exceeds the budget, skip an expensive high-quality
+    // encode at a resolution that needs to be reduced anyway.
+    final lowQuality = encode(image, minimumQuality);
+    if (lowQuality.lengthInBytes <= targetBytes) {
+      final highQuality = encode(image, maximumQuality);
+      if (highQuality.lengthInBytes <= targetBytes) return highQuality;
+      // Find the highest quality that meets the size budget at this resolution.
+      var best = lowQuality;
+      var low = minimumQuality + 1;
+      var high = maximumQuality - 1;
+      while (low <= high) {
+        final quality = (low + high) ~/ 2;
+        final candidate = encode(image, quality);
+        if (candidate.lengthInBytes <= targetBytes) {
+          best = candidate;
+          low = quality + 1;
+        } else {
+          high = quality - 1;
+        }
+      }
+      return best;
+    }
+
+    if (image.width == 1 && image.height == 1) {
+      final smallest = encode(image, 1);
+      return smallest.lengthInBytes <= targetBytes ? smallest : null;
+    }
+
+    // Estimate a smaller pixel area from the measured encoded size. The upper
+    // scale limit guarantees that each iteration makes progress.
+    final scale = (math.sqrt(targetBytes / lowQuality.lengthInBytes) * 0.9)
+        .clamp(0.1, 0.8);
+    final width = math.max(1, (image.width * scale).floor());
+    final height = math.max(1, (image.height * scale).floor());
+    image = img.copyResize(
+      original,
+      width: width,
+      height: height,
+      interpolation: img.Interpolation.average,
     );
-  }
-
-  String _normalizedExtension(String path) {
-    final fileName = path.split('/').last;
-    final dotIndex = fileName.lastIndexOf('.');
-    if (dotIndex == -1 || dotIndex == fileName.length - 1) {
-      return 'jpg';
-    }
-
-    final extension = fileName.substring(dotIndex + 1).toLowerCase();
-    return switch (extension) {
-      'jpeg' => 'jpg',
-      'jpg' || 'png' || 'webp' || 'heic' || 'heif' => extension,
-      _ => 'jpg',
-    };
-  }
-
-  CompressFormat _compressFormatForPath(String path) {
-    return switch (_normalizedExtension(path)) {
-      'png' => CompressFormat.png,
-      'heic' || 'heif' => CompressFormat.heic,
-      'webp' => CompressFormat.webp,
-      _ => CompressFormat.jpeg,
-    };
-  }
-
-  bool _saveSucceeded(dynamic result) {
-    if (result is Map) {
-      final successValue = result['isSuccess'] ?? result['success'];
-      if (successValue is bool) {
-        return successValue;
-      }
-      if (successValue is String) {
-        return successValue.toLowerCase() == 'true';
-      }
-    }
-    return result != null;
   }
 }

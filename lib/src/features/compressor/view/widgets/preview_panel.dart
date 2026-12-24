@@ -1,25 +1,26 @@
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:imageeditor/src/features/image_tools/view/tool_result_widgets.dart'
+    show ImageFilePreview;
 
 class PreviewPanel extends StatelessWidget {
   const PreviewPanel({
     super.key,
     required this.selectedImage,
-    required this.compressedBytes,
+    required this.compressedFile,
   });
 
   final File? selectedImage;
-  final Uint8List? compressedBytes;
+  final File? compressedFile;
 
   @override
   Widget build(BuildContext context) {
-    final preview = compressedBytes != null
-        ? Image.memory(compressedBytes!, fit: BoxFit.cover)
+    final preview = compressedFile != null
+        ? ImageFilePreview(compressedFile!, fit: BoxFit.cover)
         : selectedImage != null
-            ? Image.file(selectedImage!, fit: BoxFit.cover)
-            : null;
+        ? ImageFilePreview(selectedImage!, fit: BoxFit.cover)
+        : null;
 
     return Container(
       width: double.infinity,
@@ -31,7 +32,8 @@ class PreviewPanel extends StatelessWidget {
       ),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(24),
-        child: preview ??
+        child:
+            preview ??
             const Center(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
