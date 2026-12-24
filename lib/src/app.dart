@@ -4,6 +4,7 @@ import 'package:imageeditor/src/features/convert/view/convert_screen.dart';
 import 'package:imageeditor/src/features/crop/view/crop_screen.dart';
 import 'package:imageeditor/src/features/home/view/home_screen.dart';
 import 'package:imageeditor/src/features/image_tools/model/output_format.dart';
+import 'package:imageeditor/src/features/merge/view/merge_screen.dart';
 import 'package:imageeditor/src/features/round_corners/view/round_corners_screen.dart';
 import 'package:imageeditor/src/features/resize/view/resize_screen.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -15,6 +16,7 @@ class AppRoutes {
   static const imageToPdf = '/image-to-pdf';
   static const crop = '/crop';
   static const resize = '/resize';
+  static const mergeImages = '/merge-images';
   static const roundCorners = '/round-corners';
   static const passportSize = '/passport-size';
 }
@@ -66,6 +68,11 @@ class ImageCompressorApp extends StatelessWidget {
           case AppRoutes.resize:
             return MaterialPageRoute<void>(
               builder: (_) => const ResizeScreen(),
+              settings: settings,
+            );
+          case AppRoutes.mergeImages:
+            return MaterialPageRoute<void>(
+              builder: (_) => const MergeScreen(),
               settings: settings,
             );
           case AppRoutes.roundCorners:

@@ -12,9 +12,13 @@ import 'package:imageeditor/src/features/image_tools/model/output_format.dart';
 import 'package:imageeditor/src/features/image_tools/model/processed_image_item.dart';
 import 'package:imageeditor/src/features/image_tools/service/conversion_processing.dart';
 import 'package:imageeditor/src/features/image_tools/service/raster_editing.dart';
+import 'package:imageeditor/src/features/merge/model/merge_direction.dart';
+import 'package:imageeditor/src/features/merge/service/merge_processing.dart';
 
 export 'conversion_processing.dart' show ConversionInputIssue, PreparedPdfPage;
 export 'raster_editing.dart' show EditSource;
+export 'package:imageeditor/src/features/merge/service/merge_processing.dart'
+    show MergeInputIssue;
 
 class ImageToolsService {
   ImageToolsService({ImageWorkspace? workspace})
@@ -22,6 +26,48 @@ class ImageToolsService {
 
   final ImageWorkspace workspace;
   final _resizeNames = <String>{};
+
+  Future<ProcessedImageItem> mergeImages({
+    required List<File> imageFiles,
+    required MergeDirection direction,
+    required OutputFormat format,
+  }) async {
+    final sources = List<File>.unmodifiable(imageFiles);
+    RangeError.checkValueInInterval(
+      sources.length,
+      minMergeImages,
+      maxMergeImages,
+      'imageFiles.length',
+    );
+    if (format != OutputFormat.png && format != OutputFormat.jpeg) {
+      throw ArgumentError.value(format, 'format');
+    }
+
+    final output = await workspace.allocate('merged', format.extension);
+    var succeeded = false;
+    try {
+      final result = await compute(renderMerge, (
+        inputs: [for (final file in sources) file.path],
+        output: output.path,
+        direction: direction,
+        format: format,
+      ));
+      final item = ProcessedImageItem(
+        originalFile: sources.first,
+        sourceFiles: sources,
+        originalSizeBytes: result.sourceBytes,
+        processedFilePath: output.path,
+        processedSizeBytes: await output.length(),
+        outputFormat: format == OutputFormat.jpeg ? 'JPEG' : 'PNG',
+        fileName: output.uri.pathSegments.last,
+        dimensions: result.size,
+      );
+      succeeded = true;
+      return item;
+    } finally {
+      if (!succeeded) await workspace.discard(output.path);
+    }
+  }
 
   Future<ProcessedImageItem?> convertImage({
     required File imageFile,

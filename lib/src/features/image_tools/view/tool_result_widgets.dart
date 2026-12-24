@@ -189,6 +189,7 @@ class ImageResultCard extends StatelessWidget {
     required this.onShare,
     this.savedCopyPath,
     this.previewFit = BoxFit.cover,
+    this.previewHeight,
     this.showTransparency = false,
   });
 
@@ -198,16 +199,24 @@ class ImageResultCard extends StatelessWidget {
   final VoidCallback? onSave;
   final VoidCallback? onShare;
   final BoxFit previewFit;
+  final double? previewHeight;
   final bool showTransparency;
   final String? savedCopyPath;
 
   @override
   Widget build(BuildContext context) {
-    final preview = ImageFilePreview(
-      file,
-      width: 88,
-      height: 88,
-      fit: previewFit,
+    final fileDetails = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          fileName,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 16),
+        ),
+        const SizedBox(height: 8),
+        ...details,
+      ],
     );
     return Container(
       padding: const EdgeInsets.all(14),
@@ -218,50 +227,23 @@ class ImageResultCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              ClipRRect(
-                borderRadius: previewFit == BoxFit.contain
-                    ? BorderRadius.zero
-                    : BorderRadius.circular(18),
-                child: file.path.toLowerCase().endsWith('.pdf')
-                    ? Container(
-                        width: 88,
-                        height: 88,
-                        color: const Color(0xFFF1F5F9),
-                        alignment: Alignment.center,
-                        child: const Icon(
-                          Icons.picture_as_pdf_outlined,
-                          size: 36,
-                          color: Color(0xFF475569),
-                        ),
-                      )
-                    : showTransparency
-                    ? TransparencyBackground(child: preview)
-                    : preview,
-              ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      fileName,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontWeight: FontWeight.w700,
-                        fontSize: 16,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    ...details,
-                  ],
-                ),
-              ),
-            ],
-          ),
+          if (previewHeight case final height?) ...[
+            fileDetails,
+            const SizedBox(height: 12),
+            SizedBox(
+              width: double.infinity,
+              height: height,
+              child: _buildPreview(),
+            ),
+          ] else
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SizedBox.square(dimension: 88, child: _buildPreview()),
+                const SizedBox(width: 14),
+                Expanded(child: fileDetails),
+              ],
+            ),
           const SizedBox(height: 14),
           Row(
             children: [
@@ -298,16 +280,42 @@ class ImageResultCard extends StatelessWidget {
           ),
           if (savedCopyPath != null) ...[
             const SizedBox(height: 8),
-            Text(
-              'Saved to: ${savedCopyPath!}',
-              style: const TextStyle(
-                color: Color(0xFF0F766E),
-                fontWeight: FontWeight.w600,
+            Semantics(
+              liveRegion: true,
+              child: Text(
+                'Saved to: ${savedCopyPath!}',
+                style: const TextStyle(
+                  color: Color(0xFF0F766E),
+                  fontWeight: FontWeight.w600,
+                ),
               ),
             ),
           ],
         ],
       ),
+    );
+  }
+
+  Widget _buildPreview() {
+    final preview = ImageFilePreview(file, fit: previewFit);
+    return ClipRRect(
+      borderRadius: previewFit == BoxFit.contain
+          ? BorderRadius.zero
+          : BorderRadius.circular(18),
+      child: file.path.toLowerCase().endsWith('.pdf')
+          ? const ColoredBox(
+              color: Color(0xFFF1F5F9),
+              child: Center(
+                child: Icon(
+                  Icons.picture_as_pdf_outlined,
+                  size: 36,
+                  color: Color(0xFF475569),
+                ),
+              ),
+            )
+          : showTransparency
+          ? TransparencyBackground(child: preview)
+          : preview,
     );
   }
 }

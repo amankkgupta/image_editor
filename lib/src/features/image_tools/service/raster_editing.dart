@@ -242,7 +242,7 @@ EditSource inspectEditSource(String path) {
       info.width.toDouble(),
       info.height.toDouble(),
     ),
-    _ => _sizeOf(_decodeFirst(decoder, info)),
+    _ => _sizeOf(decodeFirstEditFrame(decoder, info)),
   };
   return (size: size, multipleFrames: info.numFrames > 1);
 }
@@ -259,7 +259,7 @@ RasterResult renderRasterEdit(
   job,
 ) {
   final (bytes, decoder, info) = readImageInput(job.input, forEditing: true);
-  final source = _decodeFirst(decoder, info);
+  final source = decodeFirstEditFrame(decoder, info);
   try {
     var edited = job.edit.render(source);
     if (job.circular) {
@@ -290,43 +290,6 @@ RasterResult renderRasterEdit(
   } on img.ImageException {
     throw ConversionInputIssue.encodingFailed;
   }
-}
-
-img.Image _decodeFirst(img.Decoder decoder, img.DecodeInfo info) {
-  final decoded = decoder.decodeFrame(0);
-  if (decoded == null) throw ConversionInputIssue.unsupported;
-  if (decoded.width * decoded.height > maxEditInputPixels) {
-    throw ConversionInputIssue.editInputTooLarge;
-  }
-  final offset = switch (info) {
-    img.GifInfo(:final frames) when frames.isNotEmpty => (
-      x: frames.first.x,
-      y: frames.first.y,
-    ),
-    img.WebPInfo(:final frames) when frames.isNotEmpty => (
-      x: frames.first.x,
-      y: frames.first.y,
-    ),
-    _ => null,
-  };
-  if (offset != null &&
-      (decoded.width != info.width || decoded.height != info.height)) {
-    // The first animation frame can cover only part of the displayed canvas.
-    final canvas = img.Image(
-      width: info.width,
-      height: info.height,
-      numChannels: 4,
-    );
-    if (info is img.GifInfo &&
-        !decoded.hasAlpha &&
-        info.backgroundColor != null) {
-      img.fill(canvas, color: info.backgroundColor!);
-    }
-    return img.compositeImage(canvas, decoded, dstX: offset.x, dstY: offset.y);
-  }
-  return (decoded.exif.imageIfd.orientation ?? 1) == 1
-      ? decoded
-      : img.bakeOrientation(decoded);
 }
 
 Size _sizeOf(img.Image image) =>

@@ -16,7 +16,8 @@ class HomeScreen extends StatelessWidget {
       ),
       drawer: Drawer(
         child: SafeArea(
-          child: Column(
+          child: ListView(
+            padding: EdgeInsets.zero,
             children: [
               const ListTile(
                 title: Text(
@@ -51,6 +52,11 @@ class HomeScreen extends StatelessWidget {
                 title: 'Resize',
                 icon: Icons.photo_size_select_large_outlined,
                 onTap: () => _open(context, AppRoutes.resize),
+              ),
+              _MenuTile(
+                title: 'Merge Images',
+                icon: Icons.collections_outlined,
+                onTap: () => _open(context, AppRoutes.mergeImages),
               ),
               _MenuTile(
                 title: 'Round Corners',
@@ -111,19 +117,10 @@ class HomeScreen extends StatelessWidget {
                     SizedBox(
                       width: itemWidth,
                       child: _ToolCard(
-                        title: 'Crop',
-                        description: 'Crop images to a chosen ratio.',
-                        icon: Icons.crop_outlined,
-                        onTap: () => _open(context, AppRoutes.crop),
-                      ),
-                    ),
-                    SizedBox(
-                      width: itemWidth,
-                      child: _ToolCard(
-                        title: 'Resize',
-                        description: 'Resize images by dimensions.',
-                        icon: Icons.photo_size_select_large_outlined,
-                        onTap: () => _open(context, AppRoutes.resize),
+                        title: 'Merge Images',
+                        description: 'Join images vertically or horizontally.',
+                        icon: Icons.collections_outlined,
+                        onTap: () => _open(context, AppRoutes.mergeImages),
                       ),
                     ),
                     SizedBox(
@@ -144,6 +141,24 @@ class HomeScreen extends StatelessWidget {
                         onTap: () => _open(context, AppRoutes.passportSize),
                       ),
                     ),
+                    SizedBox(
+                      width: itemWidth,
+                      child: _ToolCard(
+                        title: 'Crop',
+                        description: 'Crop images to a chosen ratio.',
+                        icon: Icons.crop_outlined,
+                        onTap: () => _open(context, AppRoutes.crop),
+                      ),
+                    ),
+                    SizedBox(
+                      width: itemWidth,
+                      child: _ToolCard(
+                        title: 'Resize',
+                        description: 'Resize images by dimensions.',
+                        icon: Icons.photo_size_select_large_outlined,
+                        onTap: () => _open(context, AppRoutes.resize),
+                      ),
+                    ),
                   ],
                 );
               },
@@ -155,11 +170,7 @@ class HomeScreen extends StatelessWidget {
   }
 
   static void _open(BuildContext context, String route) {
-    final navigator = Navigator.of(context);
-    if (Scaffold.maybeOf(context)?.isDrawerOpen ?? false) {
-      navigator.pop();
-    }
-    navigator.pushNamed(route);
+    Navigator.of(context).pushNamed(route);
   }
 }
 
@@ -179,7 +190,10 @@ class _MenuTile extends StatelessWidget {
     return ListTile(
       leading: Icon(icon),
       title: Text(title),
-      onTap: onTap,
+      onTap: () {
+        Scaffold.of(context).closeDrawer();
+        onTap();
+      },
     );
   }
 }
