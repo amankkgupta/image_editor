@@ -10,6 +10,7 @@ import 'package:imageeditor/src/features/image_tools/model/processed_image_item.
 import 'package:imageeditor/src/features/image_tools/service/image_tools_service.dart';
 import 'package:imageeditor/src/features/image_tools/view/tool_action_state.dart';
 import 'package:imageeditor/src/features/image_tools/view/tool_result_widgets.dart';
+import 'package:imageeditor/src/features/image_tools/view/tool_selection_widgets.dart';
 
 class RoundCornersScreen extends StatefulWidget {
   const RoundCornersScreen({super.key});
@@ -129,7 +130,7 @@ class _RoundCornersScreenState extends State<RoundCornersScreen>
         ),
         bottomNavigationBar: result == null && selection != null
             ? SafeArea(
-                minimum: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+                minimum: const EdgeInsets.fromLTRB(20, 8, 20, 20),
                 child: FilledButton(
                   onPressed: isBusy ? null : _generateRoundedImage,
                   child: Text(isBusy ? 'Generating…' : 'Generate'),
@@ -146,26 +147,47 @@ class _RoundCornersScreenState extends State<RoundCornersScreen>
       builder: (context, constraints) => ListView(
         padding: const EdgeInsets.all(20),
         children: [
-          Align(
-            alignment: Alignment.centerLeft,
-            child: FilledButton.icon(
-              onPressed: isBusy ? null : _pickImage,
-              icon: const Icon(Icons.add_photo_alternate_outlined),
-              label: Text(
-                selection == null ? 'Choose image' : 'Choose another image',
-              ),
+          ToolSettingsCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                FilledButton.icon(
+                  onPressed: isBusy ? null : _pickImage,
+                  icon: const Icon(Icons.add_photo_alternate_outlined),
+                  label: Text(
+                    selection == null ? 'Choose image' : 'Choose another image',
+                  ),
+                ),
+                if (_statusMessage case final message?) ...[
+                  const SizedBox(height: 12),
+                  Text(message),
+                ],
+                if (selection != null) ...[
+                  const SizedBox(height: 16),
+                  Text('Corner radius: $radiusLabel of the shorter side'),
+                  Slider(
+                    value: _radiusFraction,
+                    max: maxCornerRadiusFraction,
+                    divisions: 50,
+                    label: radiusLabel,
+                    semanticFormatterCallback: (value) =>
+                        '${(value * 100).round()} percent of the shorter side',
+                    onChanged: isBusy
+                        ? null
+                        : (value) => setState(() => _radiusFraction = value),
+                  ),
+                  if (selection.source.multipleFrames)
+                    const Text('Only the first frame will be exported.'),
+                ],
+              ],
             ),
           ),
-          const SizedBox(height: 12),
-          if (_statusMessage case final message?) ...[
-            Text(message),
-            const SizedBox(height: 12),
-          ],
+          const SizedBox(height: 16),
           if (selection == null)
-            const Text('Choose one image to preview rounded corners.')
-          else ...[
-            if (selection.source.multipleFrames)
-              const Text('Only the first frame will be exported.'),
+            const EmptyImageSelection(
+              message: 'Choose one image to preview rounded corners.',
+            )
+          else
             SizedBox(
               height: math.min(constraints.maxHeight * 0.62, 420.0),
               child: Center(
@@ -175,20 +197,6 @@ class _RoundCornersScreenState extends State<RoundCornersScreen>
                 ),
               ),
             ),
-            const SizedBox(height: 12),
-            Text('Corner radius: $radiusLabel of the shorter side'),
-            Slider(
-              value: _radiusFraction,
-              max: maxCornerRadiusFraction,
-              divisions: 50,
-              label: radiusLabel,
-              semanticFormatterCallback: (value) =>
-                  '${(value * 100).round()} percent of the shorter side',
-              onChanged: isBusy
-                  ? null
-                  : (value) => setState(() => _radiusFraction = value),
-            ),
-          ],
         ],
       ),
     );

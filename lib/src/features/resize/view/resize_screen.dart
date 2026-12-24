@@ -193,17 +193,20 @@ class _ResizeScreenState extends State<ResizeScreen>
       child: CustomScrollView(
         slivers: [
           SliverPadding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+            padding: const EdgeInsets.fromLTRB(20, 20, 20, 16),
             sliver: SliverToBoxAdapter(child: _buildForm()),
           ),
           if (_images.isEmpty)
             const SliverPadding(
-              padding: EdgeInsets.all(16),
-              sliver: SliverToBoxAdapter(child: EmptyImageSelection()),
+              padding: EdgeInsets.fromLTRB(20, 0, 20, 20),
+              sliver: SliverFillRemaining(
+                hasScrollBody: false,
+                child: EmptyImageSelection(),
+              ),
             )
           else
             SliverPadding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
               sliver: SliverList.builder(
                 itemCount: _images.length,
                 itemBuilder: (_, index) => _buildImageRow(index),
@@ -216,98 +219,95 @@ class _ResizeScreenState extends State<ResizeScreen>
 
   Widget _buildForm() {
     final canResize = _images.any((image) => _plannedSize(image) != null);
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            FilledButton.icon(
-              onPressed: isBusy ? null : _pickImages,
-              icon: const Icon(Icons.add_photo_alternate_outlined),
-              label: const Text('Choose images'),
-            ),
-            const SizedBox(height: 8),
-            Text('${_images.length} selected'),
-            if (_statusMessage case final message?) Text(message),
-            for (final failure in _failures) _FailureRow(failure: failure),
-            const SizedBox(height: 12),
-            InputDecorator(
-              decoration: const InputDecoration(labelText: 'Resize mode'),
-              child: DropdownButtonHideUnderline(
-                child: DropdownButton<ResizeMode>(
-                  value: _mode,
-                  isDense: true,
-                  isExpanded: true,
-                  items: [
-                    for (final mode in ResizeMode.values)
-                      DropdownMenuItem(value: mode, child: Text(mode.label)),
-                  ],
-                  onChanged: isBusy
-                      ? null
-                      : (mode) => setState(() {
-                          _mode = mode!;
-                          _clearStatus();
-                        }),
-                ),
+    return ToolSettingsCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          FilledButton.icon(
+            onPressed: isBusy ? null : _pickImages,
+            icon: const Icon(Icons.add_photo_alternate_outlined),
+            label: const Text('Choose images'),
+          ),
+          const SizedBox(height: 8),
+          Text('${_images.length} selected'),
+          if (_statusMessage case final message?) Text(message),
+          for (final failure in _failures) _FailureRow(failure: failure),
+          const SizedBox(height: 12),
+          InputDecorator(
+            decoration: const InputDecoration(labelText: 'Resize mode'),
+            child: DropdownButtonHideUnderline(
+              child: DropdownButton<ResizeMode>(
+                value: _mode,
+                isDense: true,
+                isExpanded: true,
+                items: [
+                  for (final mode in ResizeMode.values)
+                    DropdownMenuItem(value: mode, child: Text(mode.label)),
+                ],
+                onChanged: isBusy
+                    ? null
+                    : (mode) => setState(() {
+                        _mode = mode!;
+                        _clearStatus();
+                      }),
               ),
             ),
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                Expanded(child: _dimensionField('Width', _widthController)),
-                const SizedBox(width: 12),
-                Expanded(child: _dimensionField('Height', _heightController)),
-              ],
-            ),
-            const SizedBox(height: 8),
-            Text(switch (_mode) {
-              ResizeMode.fit =>
-                'Enter one or both limits to keep each image’s proportions.',
-              ResizeMode.fill =>
-                'Center-crop each image to fill both dimensions.',
-              ResizeMode.stretch =>
-                'Scale each image to the exact width and height.',
-            }),
-            if (!_validInput &&
-                (_widthController.text.isNotEmpty ||
-                    _heightController.text.isNotEmpty))
-              Text(
-                _mode != ResizeMode.fit &&
-                        (_widthController.text.isEmpty ||
-                            _heightController.text.isEmpty)
-                    ? 'Enter both width and height.'
-                    : outputSizeHelp,
-                style: TextStyle(color: Theme.of(context).colorScheme.error),
-              ),
-            if (_completedCount case final count?) ...[
-              const SizedBox(height: 8),
-              LinearProgressIndicator(value: count / _images.length),
-              Text('$count of ${_images.length} processed'),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(child: _dimensionField('Width', _widthController)),
+              const SizedBox(width: 12),
+              Expanded(child: _dimensionField('Height', _heightController)),
             ],
-            const SizedBox(height: 12),
-            SizedBox(
-              width: double.infinity,
-              child: FilledButton(
-                onPressed: isBusy || !canResize ? null : _resizeImages,
-                child: Text(
-                  _completedCount == null ? 'Resize images' : 'Resizing...',
-                ),
+          ),
+          const SizedBox(height: 8),
+          Text(switch (_mode) {
+            ResizeMode.fit =>
+              'Enter one or both limits to keep each image’s proportions.',
+            ResizeMode.fill =>
+              'Center-crop each image to fill both dimensions.',
+            ResizeMode.stretch =>
+              'Scale each image to the exact width and height.',
+          }),
+          if (!_validInput &&
+              (_widthController.text.isNotEmpty ||
+                  _heightController.text.isNotEmpty))
+            Text(
+              _mode != ResizeMode.fit &&
+                      (_widthController.text.isEmpty ||
+                          _heightController.text.isEmpty)
+                  ? 'Enter both width and height.'
+                  : outputSizeHelp,
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
+          if (_completedCount case final count?) ...[
+            const SizedBox(height: 8),
+            LinearProgressIndicator(value: count / _images.length),
+            Text('$count of ${_images.length} processed'),
+          ],
+          const SizedBox(height: 12),
+          SizedBox(
+            width: double.infinity,
+            child: FilledButton(
+              onPressed: isBusy || !canResize ? null : _resizeImages,
+              child: Text(
+                _completedCount == null ? 'Resize images' : 'Resizing...',
               ),
             ),
-            const SizedBox(height: 12),
-            EditOutputControls(
-              jpeg: _jpeg,
-              background: _background,
-              onFormatChanged: isBusy
-                  ? null
-                  : (value) => setState(() => _jpeg = value),
-              onBackgroundChanged: isBusy
-                  ? null
-                  : (value) => setState(() => _background = value),
-            ),
-          ],
-        ),
+          ),
+          const SizedBox(height: 12),
+          EditOutputControls(
+            jpeg: _jpeg,
+            background: _background,
+            onFormatChanged: isBusy
+                ? null
+                : (value) => setState(() => _jpeg = value),
+            onBackgroundChanged: isBusy
+                ? null
+                : (value) => setState(() => _background = value),
+          ),
+        ],
       ),
     );
   }

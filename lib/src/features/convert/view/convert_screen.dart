@@ -9,6 +9,7 @@ import 'package:imageeditor/src/features/image_tools/model/processed_image_item.
 import 'package:imageeditor/src/features/image_tools/service/image_tools_service.dart';
 import 'package:imageeditor/src/features/image_tools/view/tool_action_state.dart';
 import 'package:imageeditor/src/features/image_tools/view/tool_result_widgets.dart';
+import 'package:imageeditor/src/features/image_tools/view/tool_selection_widgets.dart';
 import 'package:share_plus/share_plus.dart';
 
 class ConvertScreen extends StatefulWidget {
@@ -433,13 +434,13 @@ class _ConvertScreenState extends State<ConvertScreen>
 
   Widget _buildSelectedImages() {
     final count = _selectedImages.length;
-    return Card(
-      clipBehavior: Clip.antiAlias,
-      child: CustomScrollView(
-        slivers: [
-          SliverPadding(
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-            sliver: SliverToBoxAdapter(
+    return CustomScrollView(
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+      slivers: [
+        SliverPadding(
+          padding: const EdgeInsets.only(bottom: 16),
+          sliver: SliverToBoxAdapter(
+            child: ToolSettingsCard(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -470,29 +471,29 @@ class _ConvertScreenState extends State<ConvertScreen>
               ),
             ),
           ),
-          if (count == 0)
-            const SliverFillRemaining(
-              hasScrollBody: false,
-              child: ToolPlaceholder(
-                title: 'Choose images to start converting',
-              ),
-            )
-          else
-            SliverPadding(
-              padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-              sliver: _isPdf
-                  ? SliverReorderableList(
-                      itemCount: count,
-                      onReorderItem: _reorderPages,
-                      itemBuilder: (_, index) => _buildSelectedImage(index),
-                    )
-                  : SliverList.builder(
-                      itemCount: count,
-                      itemBuilder: (_, index) => _buildSelectedImage(index),
-                    ),
+        ),
+        if (count == 0)
+          const SliverFillRemaining(
+            hasScrollBody: false,
+            child: EmptyImageSelection(
+              message: 'Choose images to start converting',
             ),
-        ],
-      ),
+          )
+        else
+          SliverPadding(
+            padding: const EdgeInsets.only(bottom: 12),
+            sliver: _isPdf
+                ? SliverReorderableList(
+                    itemCount: count,
+                    onReorderItem: _reorderPages,
+                    itemBuilder: (_, index) => _buildSelectedImage(index),
+                  )
+                : SliverList.builder(
+                    itemCount: count,
+                    itemBuilder: (_, index) => _buildSelectedImage(index),
+                  ),
+          ),
+      ],
     );
   }
 

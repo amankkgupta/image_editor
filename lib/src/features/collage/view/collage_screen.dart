@@ -11,6 +11,7 @@ import 'package:imageeditor/src/features/collage/service/collage_service.dart';
 import 'package:imageeditor/src/features/image_tools/model/processed_image_item.dart';
 import 'package:imageeditor/src/features/image_tools/view/tool_action_state.dart';
 import 'package:imageeditor/src/features/image_tools/view/tool_result_widgets.dart';
+import 'package:imageeditor/src/features/image_tools/view/tool_selection_widgets.dart';
 
 class CollageScreen extends StatefulWidget {
   const CollageScreen({super.key});
@@ -124,51 +125,56 @@ class _CollageScreenState extends State<CollageScreen>
   Widget _buildLayouts() => ListView(
     padding: const EdgeInsets.all(20),
     children: [
-      Text(
-        _photos.isEmpty
-            ? 'Choose $minCollagePhotos–$maxCollagePhotos photos.'
-            : '${_photos.length} photos selected',
-        style: Theme.of(context).textTheme.titleMedium,
-      ),
-      const SizedBox(height: 12),
-      Align(
-        alignment: Alignment.centerLeft,
-        child: FilledButton.icon(
-          onPressed: isBusy ? null : _pickPhotos,
-          icon: const Icon(Icons.add_photo_alternate_outlined),
-          label: Text(_photos.isEmpty ? 'Choose photos' : 'Change photos'),
-        ),
-      ),
-      if (_inputIssue case final issue?) ...[
-        const SizedBox(height: 8),
-        Semantics(
-          liveRegion: true,
-          child: Text(
-            issue,
-            style: TextStyle(color: Theme.of(context).colorScheme.error),
-          ),
-        ),
-      ],
-      if (isBusy && _renderingLayout == null) ...[
-        const SizedBox(height: 12),
-        const LinearProgressIndicator(semanticsLabel: 'Loading photos'),
-      ],
-      if (_photos.isNotEmpty) ...[
-        const SizedBox(height: 24),
-        Align(
-          alignment: Alignment.centerLeft,
-          child: SegmentedButton<CollageSize>(
-            segments: [
-              for (final size in CollageSize.values)
-                ButtonSegment(value: size, label: Text(size.label)),
+      ToolSettingsCard(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            FilledButton.icon(
+              onPressed: isBusy ? null : _pickPhotos,
+              icon: const Icon(Icons.add_photo_alternate_outlined),
+              label: Text(_photos.isEmpty ? 'Choose photos' : 'Change photos'),
+            ),
+            if (_photos.isNotEmpty) ...[
+              const SizedBox(height: 16),
+              SegmentedButton<CollageSize>(
+                segments: [
+                  for (final size in CollageSize.values)
+                    ButtonSegment(value: size, label: Text(size.label)),
+                ],
+                selected: {_size},
+                onSelectionChanged: isBusy
+                    ? null
+                    : (selection) => setState(() => _size = selection.single),
+              ),
+              const SizedBox(height: 16),
+              Text(
+                '${_photos.length} photos selected',
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
             ],
-            selected: {_size},
-            onSelectionChanged: isBusy
-                ? null
-                : (selection) => setState(() => _size = selection.single),
-          ),
+            if (_inputIssue case final issue?) ...[
+              const SizedBox(height: 8),
+              Semantics(
+                liveRegion: true,
+                child: Text(
+                  issue,
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
+              ),
+            ],
+            if (isBusy && _renderingLayout == null) ...[
+              const SizedBox(height: 12),
+              const LinearProgressIndicator(semanticsLabel: 'Loading photos'),
+            ],
+          ],
         ),
-        const SizedBox(height: 20),
+      ),
+      const SizedBox(height: 16),
+      if (_photos.isEmpty)
+        const EmptyImageSelection(
+          message: 'Choose $minCollagePhotos–$maxCollagePhotos photos.',
+        )
+      else ...[
         Text('Choose a layout', style: Theme.of(context).textTheme.titleMedium),
         const SizedBox(height: 8),
         LayoutBuilder(

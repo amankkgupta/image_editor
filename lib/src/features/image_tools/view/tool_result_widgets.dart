@@ -60,31 +60,6 @@ class ImageFilePreview extends StatelessWidget {
   }
 }
 
-class ToolPlaceholder extends StatelessWidget {
-  const ToolPlaceholder({super.key, required this.title});
-
-  final String title;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(24),
-      ),
-      alignment: Alignment.center,
-      child: Text(
-        title,
-        style: const TextStyle(
-          color: Color(0xFF475569),
-          fontWeight: FontWeight.w600,
-        ),
-      ),
-    );
-  }
-}
-
 class TransparencyBackground extends StatelessWidget {
   const TransparencyBackground({super.key, required this.child});
 

@@ -71,58 +71,53 @@ class _CompressorScreenState extends State<CompressorScreen> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Card(
-                            child: Padding(
-                              padding: const EdgeInsets.all(18),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  FilledButton.icon(
-                                    onPressed: busy
+                          ToolSettingsCard(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                FilledButton.icon(
+                                  onPressed: busy ? null : viewModel.pickImages,
+                                  icon: const Icon(
+                                    Icons.add_photo_alternate_outlined,
+                                  ),
+                                  label: const Text('Choose images'),
+                                ),
+                                const SizedBox(height: 16),
+                                _CompressionSettings(
+                                  viewModel: viewModel,
+                                  sizeController: _sizeController,
+                                  targetMode: targetMode,
+                                ),
+                                const SizedBox(height: 16),
+                                Text(
+                                  items.length == 1
+                                      ? '1 image selected'
+                                      : '${items.length} images selected',
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    color: Color(0xFF0F766E),
+                                  ),
+                                ),
+                                const SizedBox(height: 16),
+                                SizedBox(
+                                  width: double.infinity,
+                                  child: FilledButton(
+                                    onPressed: items.isEmpty || busy
                                         ? null
-                                        : viewModel.pickImages,
-                                    icon: const Icon(
-                                      Icons.add_photo_alternate_outlined,
-                                    ),
-                                    label: const Text('Choose images'),
-                                  ),
-                                  const SizedBox(height: 16),
-                                  _CompressionSettings(
-                                    viewModel: viewModel,
-                                    sizeController: _sizeController,
-                                    targetMode: targetMode,
-                                  ),
-                                  const SizedBox(height: 16),
-                                  Text(
-                                    items.length == 1
-                                        ? '1 image selected'
-                                        : '${items.length} images selected',
-                                    style: const TextStyle(
-                                      fontWeight: FontWeight.w700,
-                                      color: Color(0xFF0F766E),
-                                    ),
-                                  ),
-                                  const SizedBox(height: 16),
-                                  SizedBox(
-                                    width: double.infinity,
-                                    child: FilledButton(
-                                      onPressed: items.isEmpty || busy
-                                          ? null
-                                          : _compress,
-                                      child: Padding(
-                                        padding: const EdgeInsets.symmetric(
-                                          vertical: 14,
-                                        ),
-                                        child: Text(
-                                          viewModel.isCompressing
-                                              ? 'Compressing…'
-                                              : 'Compress images',
-                                        ),
+                                        : _compress,
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        vertical: 14,
+                                      ),
+                                      child: Text(
+                                        viewModel.isCompressing
+                                            ? 'Compressing…'
+                                            : 'Compress images',
                                       ),
                                     ),
                                   ),
-                                ],
-                              ),
+                                ),
+                              ],
                             ),
                           ),
                           if (status != null) ...[

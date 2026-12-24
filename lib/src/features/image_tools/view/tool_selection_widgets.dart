@@ -3,8 +3,24 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:imageeditor/src/features/image_tools/view/tool_result_widgets.dart';
 
+class ToolSettingsCard extends StatelessWidget {
+  const ToolSettingsCard({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Card(
+    child: Padding(padding: const EdgeInsets.all(18), child: child),
+  );
+}
+
 class EmptyImageSelection extends StatelessWidget {
-  const EmptyImageSelection({super.key});
+  const EmptyImageSelection({
+    super.key,
+    this.message = 'Your selected images will appear here',
+  });
+
+  final String message;
 
   @override
   Widget build(BuildContext context) {
@@ -16,13 +32,18 @@ class EmptyImageSelection extends StatelessWidget {
         borderRadius: BorderRadius.circular(24),
         border: Border.all(color: const Color(0xFFBAE6FD)),
       ),
-      child: const Column(
+      child: Column(
         children: [
-          Icon(Icons.collections_outlined, size: 48, color: Color(0xFF0F766E)),
-          SizedBox(height: 12),
+          const Icon(
+            Icons.collections_outlined,
+            size: 48,
+            color: Color(0xFF0F766E),
+          ),
+          const SizedBox(height: 12),
           Text(
-            'Your selected images will appear here',
-            style: TextStyle(
+            message,
+            textAlign: TextAlign.center,
+            style: const TextStyle(
               color: Color(0xFF155E75),
               fontWeight: FontWeight.w600,
             ),

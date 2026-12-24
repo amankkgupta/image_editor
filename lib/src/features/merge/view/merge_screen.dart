@@ -9,6 +9,7 @@ import 'package:imageeditor/src/features/image_tools/model/processed_image_item.
 import 'package:imageeditor/src/features/image_tools/service/image_tools_service.dart';
 import 'package:imageeditor/src/features/image_tools/view/tool_action_state.dart';
 import 'package:imageeditor/src/features/image_tools/view/tool_result_widgets.dart';
+import 'package:imageeditor/src/features/image_tools/view/tool_selection_widgets.dart';
 import 'package:imageeditor/src/features/merge/model/merge_direction.dart';
 
 class MergeScreen extends StatefulWidget {
@@ -150,13 +151,13 @@ class _MergeScreenState extends State<MergeScreen>
 
   Widget _buildSelectedImages() {
     final count = _images.length;
-    return Card(
-      clipBehavior: Clip.antiAlias,
-      child: CustomScrollView(
-        slivers: [
-          SliverPadding(
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-            sliver: SliverToBoxAdapter(
+    return CustomScrollView(
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+      slivers: [
+        SliverPadding(
+          padding: const EdgeInsets.only(bottom: 16),
+          sliver: SliverToBoxAdapter(
+            child: ToolSettingsCard(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -217,24 +218,24 @@ class _MergeScreenState extends State<MergeScreen>
               ),
             ),
           ),
-          if (count == 0)
-            const SliverFillRemaining(
-              hasScrollBody: false,
-              child: ToolPlaceholder(
-                title: 'Choose $minMergeImages–$maxMergeImages images',
-              ),
-            )
-          else
-            SliverPadding(
-              padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-              sliver: SliverReorderableList(
-                itemCount: count,
-                onReorderItem: _reorderImages,
-                itemBuilder: (_, index) => _buildImageRow(index),
-              ),
+        ),
+        if (count == 0)
+          const SliverFillRemaining(
+            hasScrollBody: false,
+            child: EmptyImageSelection(
+              message: 'Choose $minMergeImages–$maxMergeImages images',
             ),
-        ],
-      ),
+          )
+        else
+          SliverPadding(
+            padding: const EdgeInsets.only(bottom: 12),
+            sliver: SliverReorderableList(
+              itemCount: count,
+              onReorderItem: _reorderImages,
+              itemBuilder: (_, index) => _buildImageRow(index),
+            ),
+          ),
+      ],
     );
   }
 

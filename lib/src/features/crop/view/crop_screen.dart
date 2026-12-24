@@ -13,6 +13,7 @@ import 'package:imageeditor/src/features/image_tools/service/image_tools_service
 import 'package:imageeditor/src/features/image_tools/view/edit_output_controls.dart';
 import 'package:imageeditor/src/features/image_tools/view/tool_action_state.dart';
 import 'package:imageeditor/src/features/image_tools/view/tool_result_widgets.dart';
+import 'package:imageeditor/src/features/image_tools/view/tool_selection_widgets.dart';
 
 class CropScreen extends StatefulWidget {
   const CropScreen({super.key}) : _passport = false;
@@ -272,21 +273,24 @@ class _CropScreenState extends State<CropScreen>
       return ListView(
         padding: const EdgeInsets.all(20),
         children: [
-          _chooseImage(),
-          const SizedBox(height: 12),
-          Text(
-            widget._passport
-                ? 'Turn a photo into a $passportPhotoWidth × $passportPhotoHeight px JPG.'
-                : 'Crop a single image with draggable corners.',
+          ToolSettingsCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _chooseImage(),
+                if (_statusMessage case final message?) ...[
+                  const SizedBox(height: 8),
+                  Text(message),
+                ],
+              ],
+            ),
           ),
-          if (_statusMessage case final message?) ...[
-            const SizedBox(height: 8),
-            Text(message),
-          ],
-          if (!widget._passport) ...[
-            const SizedBox(height: 12),
-            const Text('Choose one image to start cropping'),
-          ],
+          const SizedBox(height: 16),
+          EmptyImageSelection(
+            message: widget._passport
+                ? 'Choose a photo for a $passportPhotoWidth × $passportPhotoHeight px JPG.'
+                : 'Choose one image to start cropping',
+          ),
         ],
       );
     }
@@ -300,7 +304,7 @@ class _CropScreenState extends State<CropScreen>
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Expanded(child: preview),
-              SizedBox(width: 310, child: controls),
+              SizedBox(width: 336, child: controls),
             ],
           );
         }
@@ -337,7 +341,7 @@ class _CropScreenState extends State<CropScreen>
     }
     final validSize = isValidOutputSize(size.width, size.height);
     return SafeArea(
-      minimum: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+      minimum: const EdgeInsets.fromLTRB(20, 8, 20, 20),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -371,18 +375,31 @@ class _CropScreenState extends State<CropScreen>
       shrinkWrap: true,
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
       children: [
-        _chooseImage(),
-        const SizedBox(height: 8),
-        Text(selection.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-        if (selection.source.multipleFrames)
-          const Text('Only the first frame will be exported.'),
-        const SizedBox(height: 12),
-        if (widget._passport)
-          const Text('Drag the frame to move it. Drag a corner to resize it.')
-        else ...[
-          _buildOrientationControls(),
-          ..._buildCropOptions(),
-        ],
+        ToolSettingsCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _chooseImage(),
+              const SizedBox(height: 8),
+              Text(
+                selection.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              if (selection.source.multipleFrames)
+                const Text('Only the first frame will be exported.'),
+              const SizedBox(height: 12),
+              if (widget._passport)
+                const Text(
+                  'Drag the frame to move it. Drag a corner to resize it.',
+                )
+              else ...[
+                _buildOrientationControls(),
+                ..._buildCropOptions(),
+              ],
+            ],
+          ),
+        ),
       ],
     );
   }
