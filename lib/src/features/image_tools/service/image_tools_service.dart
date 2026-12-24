@@ -1,9 +1,8 @@
 import 'dart:io';
 import 'dart:math' as math;
-import 'dart:ui' show Color, Size;
+import 'dart:ui' show Color, Rect, Size;
 
 import 'package:flutter/foundation.dart' show compute;
-import 'package:image/image.dart' as img;
 import 'package:imageeditor/src/core/image/image_dimensions.dart';
 import 'package:imageeditor/src/core/storage/image_workspace.dart';
 import 'package:imageeditor/src/core/storage/public_file_saver.dart';
@@ -13,7 +12,6 @@ import 'package:imageeditor/src/features/image_tools/model/output_format.dart';
 import 'package:imageeditor/src/features/image_tools/model/processed_image_item.dart';
 import 'package:imageeditor/src/features/image_tools/service/conversion_processing.dart';
 import 'package:imageeditor/src/features/image_tools/service/raster_editing.dart';
-import 'package:pdf/pdf.dart' show PdfJpegInfo;
 
 export 'conversion_processing.dart' show ConversionInputIssue, PreparedPdfPage;
 export 'raster_editing.dart' show EditSource;
@@ -137,15 +135,16 @@ class ImageToolsService {
   );
 
   Future<Size?> getImageDimensions(File imageFile) async {
-    final dimensions = await compute(_readDimensions, imageFile.path);
-    return dimensions == null
-        ? null
-        : Size(dimensions.$1.toDouble(), dimensions.$2.toDouble());
+    try {
+      return (await inspectForEditing(imageFile)).size;
+    } on ConversionInputIssue {
+      return null;
+    }
   }
 
   Future<File?> stagePickedImage(File pickedFile) async {
     try {
-      return await workspace.stage(pickedFile, 'crop_pick');
+      return await workspace.stage(pickedFile, 'edit_pick');
     } on FileSystemException {
       return null;
     }
@@ -202,6 +201,33 @@ class ImageToolsService {
     );
   }
 
+  Future<ProcessedImageItem> generatePassportPhoto({
+    required File imageFile,
+    required Rect crop,
+    String? originalName,
+  }) => _processEdit(
+    imageFile,
+    PassportPhotoEdit(crop),
+    originalName: originalName,
+    jpeg: true,
+  );
+
+  Future<ProcessedImageItem?> roundCornersImage({
+    required File imageFile,
+    double? radiusFraction,
+    double? radiusPercent,
+    String? originalName,
+  }) async {
+    // The older radiusPercent argument used a scale of 0 to 2.
+    final fraction = radiusFraction ?? (radiusPercent ?? double.nan) / 4;
+    if (!fraction.isFinite) return null;
+    return _processEdit(
+      imageFile,
+      RoundedCornersEdit(fraction),
+      originalName: originalName,
+    );
+  }
+
   Future<ProcessedImageItem> _processEdit(
     File source,
     RasterEdit edit, {
@@ -225,9 +251,12 @@ class ImageToolsService {
       ));
       final resize = edit is ResizeEdit;
       final stem = _editFileStem(originalName ?? source.uri.pathSegments.last);
-      final suffix = resize
-          ? '${result.size.width}x${result.size.height}'
-          : 'cropped';
+      final suffix = switch (edit) {
+        ResizeEdit() => '${result.size.width}x${result.size.height}',
+        PassportPhotoEdit() => 'passport',
+        RoundedCornersEdit() => 'rounded',
+        CropEdit() || PadEdit() => 'cropped',
+      };
       final extension = result.format.extension;
       fileName = resize
           ? _reserveResizeName('${stem}_$suffix', extension)
@@ -264,24 +293,6 @@ class ImageToolsService {
       name = '${stem}_$suffix.$extension';
     }
     return name;
-  }
-
-  Future<ProcessedImageItem?> roundCornersImage({
-    required File imageFile,
-    required double radiusPercent,
-  }) async {
-    if (!radiusPercent.isFinite) return null;
-    return _process(
-      [imageFile],
-      prefix: 'rounded',
-      extension: 'png',
-      label: 'PNG',
-      run: (output) => compute(_roundCorners, (
-        input: imageFile.path,
-        output: output,
-        radius: radiusPercent,
-      )),
-    );
   }
 
   Future<String> saveProcessedCopy(
@@ -358,126 +369,4 @@ String _editFileStem(String name) {
       .replaceAll(RegExp(r'[<>:"|?*\x00-\x1F]'), '_')
       .trim();
   return stem.isEmpty ? 'image' : String.fromCharCodes(stem.runes.take(48));
-}
-
-/// Read metadata in a worker without allocating a full decoded pixel buffer.
-(int, int)? _readDimensions(String path) {
-  try {
-    final bytes = File(path).readAsBytesSync();
-    final decoder = img.findDecoderForData(bytes);
-    if (decoder is img.JpegDecoder) {
-      final info = PdfJpegInfo(bytes);
-      final width = info.width;
-      if (width == null || width <= 0 || info.height <= 0) return null;
-      return info.orientation.index >= 4
-          ? (info.height, width)
-          : (width, info.height);
-    }
-    final info = decoder?.startDecode(bytes);
-    if (info == null || info.width <= 0 || info.height <= 0) return null;
-    if (decoder is img.PngDecoder && info.numFrames == 1) {
-      return (info.width, info.height);
-    }
-    // Multi-frame and container formats may have a first frame with different
-    // dimensions from the container metadata. Match the pixels we will edit.
-    final frame = decoder?.decodeFrame(0);
-    return frame == null ? null : (frame.width, frame.height);
-  } catch (_) {
-    return null;
-  }
-}
-
-bool _render(
-  String input,
-  String output,
-  List<int> Function(img.Image) encode, {
-  bool preserveFrames = false,
-}) {
-  final img.Image? image;
-  try {
-    image = img.decodeImage(
-      File(input).readAsBytesSync(),
-      frame: preserveFrames ? null : 0,
-    );
-  } catch (_) {
-    return false;
-  }
-  if (image == null) return false;
-  final bytes = encode(image);
-  if (bytes.isEmpty) return false;
-  File(output).writeAsBytesSync(bytes, flush: true);
-  return true;
-}
-
-bool _roundCorners(({String input, String output, double radius}) job) =>
-    _render(
-      job.input,
-      job.output,
-      (image) => img.encodePng(
-        _applyRoundedCorners(image, radiusPercent: job.radius.clamp(0.0, 2.0)),
-      ),
-      preserveFrames: job.radius <= 0,
-    );
-
-img.Image _applyRoundedCorners(
-  img.Image source, {
-  required double radiusPercent,
-}) {
-  final result = img.Image(
-    width: source.width,
-    height: source.height,
-    numChannels: 4,
-  );
-  img.fill(result, color: img.ColorRgba8(0, 0, 0, 0));
-
-  final maxRadius = math.min(source.width, source.height) * 0.25;
-  final radius = maxRadius * radiusPercent.clamp(0, 2);
-
-  if (radius <= 0) {
-    return img.Image.from(source);
-  }
-
-  final right = source.width - 1.0;
-  final bottom = source.height - 1.0;
-  final leftLimit = radius;
-  final topLimit = radius;
-  final rightLimit = right - radius;
-  final bottomLimit = bottom - radius;
-
-  for (var y = 0; y < source.height; y++) {
-    for (var x = 0; x < source.width; x++) {
-      final dx = x.toDouble();
-      final dy = y.toDouble();
-
-      var inside = true;
-
-      if (dx < leftLimit && dy < topLimit) {
-        inside = _isInsideCircle(dx, dy, leftLimit, topLimit, radius);
-      } else if (dx > rightLimit && dy < topLimit) {
-        inside = _isInsideCircle(dx, dy, rightLimit, topLimit, radius);
-      } else if (dx < leftLimit && dy > bottomLimit) {
-        inside = _isInsideCircle(dx, dy, leftLimit, bottomLimit, radius);
-      } else if (dx > rightLimit && dy > bottomLimit) {
-        inside = _isInsideCircle(dx, dy, rightLimit, bottomLimit, radius);
-      }
-
-      if (inside) {
-        result.setPixel(x, y, source.getPixel(x, y));
-      }
-    }
-  }
-
-  return result;
-}
-
-bool _isInsideCircle(
-  double x,
-  double y,
-  double centerX,
-  double centerY,
-  double radius,
-) {
-  final dx = x - centerX;
-  final dy = y - centerY;
-  return (dx * dx) + (dy * dy) <= radius * radius;
 }

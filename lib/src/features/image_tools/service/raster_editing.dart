@@ -4,6 +4,7 @@ import 'dart:ui';
 
 import 'package:image/image.dart' as img;
 import 'package:imageeditor/src/core/image/image_dimensions.dart';
+import 'package:imageeditor/src/features/image_tools/model/crop_preset.dart';
 import 'package:imageeditor/src/features/image_tools/model/edit_geometry.dart';
 import 'package:imageeditor/src/features/image_tools/model/output_format.dart';
 import 'package:imageeditor/src/features/image_tools/service/image_input.dart';
@@ -57,6 +58,142 @@ class CropEdit extends RasterEdit {
       throw ConversionInputIssue.invalidDimensions;
     }
     return _crop(source, crop);
+  }
+}
+
+class PassportPhotoEdit extends RasterEdit {
+  const PassportPhotoEdit(this.bounds);
+
+  final Rect bounds;
+
+  @override
+  img.Image render(img.Image source) {
+    final frame = Offset.zero & _sizeOf(source);
+    // Allow for floating-point rounding at the edges of a dragged crop.
+    const tolerance = 1e-6;
+    if (!bounds.isFinite ||
+        bounds.isEmpty ||
+        bounds.left < -tolerance ||
+        bounds.top < -tolerance ||
+        bounds.right > frame.right + tolerance ||
+        bounds.bottom > frame.bottom + tolerance) {
+      throw ConversionInputIssue.invalidCrop;
+    }
+    final crop = frame.intersect(bounds);
+    if (crop.isEmpty) throw ConversionInputIssue.invalidCrop;
+    final scale = math.min(
+      crop.width / passportPhotoWidth,
+      crop.height / passportPhotoHeight,
+    );
+    // Sample the pixel centers with the same scale on both axes.
+    final firstX = crop.center.dx - (passportPhotoWidth - 1) * scale / 2 - 0.5;
+    final firstY = crop.center.dy - (passportPhotoHeight - 1) * scale / 2 - 0.5;
+    final hasAlpha = source.hasAlpha;
+    if (source.hasPalette || source.numChannels < 3) {
+      source = source.convert(
+        format: img.Format.uint8,
+        numChannels: hasAlpha ? 4 : 3,
+      );
+    }
+    final output = img.Image(
+      width: passportPhotoWidth,
+      height: passportPhotoHeight,
+      numChannels: 3,
+    );
+    for (var y = 0; y < output.height; y++) {
+      final sourceY = (firstY + y * scale).clamp(0.0, source.height - 1.0);
+      for (var x = 0; x < output.width; x++) {
+        final sourceX = (firstX + x * scale).clamp(0.0, source.width - 1.0);
+        final pixel = source.getPixelLinear(sourceX, sourceY);
+        final opacity = hasAlpha ? pixel.aNormalized.clamp(0, 1) * 255 : 255;
+        final white = 255 - opacity;
+        output.setPixelRgb(
+          x,
+          y,
+          (pixel.rNormalized * opacity + white).clamp(0, 255).round(),
+          (pixel.gNormalized * opacity + white).clamp(0, 255).round(),
+          (pixel.bNormalized * opacity + white).clamp(0, 255).round(),
+        );
+      }
+    }
+    return output;
+  }
+}
+
+class RoundedCornersEdit extends RasterEdit {
+  const RoundedCornersEdit(this.radiusFraction);
+
+  final double radiusFraction;
+
+  @override
+  img.Image render(img.Image source) {
+    final format = source.format == img.Format.uint16
+        ? img.Format.uint16
+        : img.Format.uint8;
+    final output =
+        !source.hasPalette && source.numChannels == 4 && source.format == format
+        ? source
+        : source.convert(format: format, numChannels: 4);
+    final radius = cornerRadius(_sizeOf(source), radiusFraction);
+    final extent = radius.ceil();
+    final radiusSquared = radius * radius;
+
+    for (var y = 0; y < extent; y++) {
+      final bottom = output.height - 1 - y;
+      for (var x = 0; x < extent; x++) {
+        final farX = radius - x;
+        final farY = radius - y;
+        if (farX * farX + farY * farY <= radiusSquared) continue;
+
+        final nearX = math.max(0.0, farX - 1);
+        final nearY = math.max(0.0, farY - 1);
+        final coverage = nearX * nearX + nearY * nearY >= radiusSquared
+            ? 0.0
+            : _cornerCoverage(output, x, y, radius, radiusSquared);
+        final right = output.width - 1 - x;
+        _applyCoverage(output.getPixel(x, y), coverage);
+        if (right != x) _applyCoverage(output.getPixel(right, y), coverage);
+        if (bottom != y) {
+          _applyCoverage(output.getPixel(x, bottom), coverage);
+          if (right != x) {
+            _applyCoverage(output.getPixel(right, bottom), coverage);
+          }
+        }
+      }
+    }
+    return output;
+  }
+
+  double _cornerCoverage(
+    img.Image image,
+    int x,
+    int y,
+    double radius,
+    double radiusSquared,
+  ) {
+    // Sample the curved boundary on a subpixel grid. Measuring from the
+    // nearest edge also covers pixels on the centerline of odd-sized images.
+    const samples = 4;
+    var inside = 0;
+    for (var row = 0; row < samples; row++) {
+      final py = y + (row + 0.5) / samples;
+      final dy = math.max(0.0, radius - math.min(py, image.height - py));
+      for (var column = 0; column < samples; column++) {
+        final px = x + (column + 0.5) / samples;
+        final dx = math.max(0.0, radius - math.min(px, image.width - px));
+        if (dx * dx + dy * dy <= radiusSquared) inside++;
+      }
+    }
+    return inside / (samples * samples);
+  }
+
+  void _applyCoverage(img.Pixel pixel, double coverage) {
+    final alpha = (pixel.a * coverage).round();
+    if (alpha == 0) {
+      pixel.setRgba(0, 0, 0, 0);
+    } else {
+      pixel.a = alpha;
+    }
   }
 }
 

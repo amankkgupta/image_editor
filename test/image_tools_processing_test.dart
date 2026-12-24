@@ -372,6 +372,10 @@ void main() {
         throwsA(ConversionInputIssue.editInputTooLarge),
       );
       await expectLater(
+        service.roundCornersImage(imageFile: oversized, radiusFraction: 0.25),
+        throwsA(ConversionInputIssue.editInputTooLarge),
+      );
+      await expectLater(
         service.cropImageByBounds(
           imageFile: source,
           x: 150,
@@ -412,14 +416,127 @@ void main() {
   );
 
   test(
-    'rounded corners retain source dimensions and transparent corners',
+    'rounded PNG retains dimensions and has smooth, symmetric corners',
     () async {
-      final rounded = await pixels(
-        await service.roundCornersImage(imageFile: source, radiusPercent: 1),
+      final result = await service.roundCornersImage(
+        imageFile: source,
+        radiusFraction: 0.25,
       );
+      final rounded = await pixels(result);
+      expect(result!.fileName, 'source_rounded.png');
+      expect(result.dimensions, (width: 160, height: 100));
       expect((rounded.width, rounded.height), (160, 100));
       expect(rounded.getPixel(0, 0).a, 0);
       expect(rounded.getPixel(80, 50).a, 255);
+      expect(rounded.any((pixel) => pixel.a > 0 && pixel.a < 255), isTrue);
+      for (var x = 0; x < 25; x++) {
+        expect(rounded.getPixel(x, 0).a, rounded.getPixel(159 - x, 99).a);
+      }
+    },
+  );
+
+  test(
+    'rounded PNG preserves 16-bit colors and multiplies source alpha',
+    () async {
+      final photo = img.Image(
+        width: 101,
+        height: 101,
+        numChannels: 4,
+        format: img.Format.uint16,
+      );
+      for (final pixel in photo) {
+        pixel.setRgba(32768, 16384, 8192, 32768);
+      }
+      final file = File('${directory.path}/rgba16.png')
+        ..writeAsBytesSync(img.encodePng(photo));
+      final rounded = await pixels(
+        await service.roundCornersImage(imageFile: file, radiusFraction: 0.5),
+      );
+      final center = rounded.getPixel(50, 50);
+      expect(
+        [center.r, center.g, center.b, center.a],
+        [32768, 16384, 8192, 32768],
+      );
+      expect(rounded.getPixel(0, 0).a, 0);
+      expect(rounded.any((pixel) => pixel.a > 0 && pixel.a < 32768), isTrue);
+    },
+  );
+
+  test('rounded PNG uses the first frame even at zero radius', () async {
+    final animation = img.Image(width: 40, height: 20);
+    final second = img.Image(width: 40, height: 20);
+    img.fill(animation, color: img.ColorRgb8(255, 0, 0));
+    img.fill(second, color: img.ColorRgb8(0, 0, 255));
+    animation.addFrame(second);
+    final file = File('${directory.path}/animated.gif')
+      ..writeAsBytesSync(img.encodeGif(animation));
+    final rounded = await pixels(
+      await service.roundCornersImage(imageFile: file, radiusFraction: 0),
+    );
+    expect(rounded.numFrames, 1);
+    expect(rounded.getPixel(0, 0).a, 255);
+    expect(rounded.getPixel(0, 0).r, 255);
+  });
+
+  for (final (width, height, rotated) in [
+    (90, 140, false),
+    (180, 90, false),
+    (140, 90, true),
+  ]) {
+    test(
+      'passport JPEG is upright and fixed-size for ${width}x$height (EXIF $rotated)',
+      () async {
+        final photo = img.Image(width: width, height: height);
+        for (final pixel in photo) {
+          final atTop = rotated ? pixel.x < width / 2 : pixel.y < height / 2;
+          pixel.setRgb(atTop ? 255 : 0, 0, atTop ? 0 : 255);
+        }
+        if (rotated) photo.exif.imageIfd.orientation = 6;
+        photo.exif.gpsIfd.setGpsLocation(latitude: 18.5, longitude: 44);
+        final file = File('${directory.path}/photo.jpg')
+          ..writeAsBytesSync(img.encodeJpg(photo));
+        final source = await service.inspectForEditing(file);
+        final result = await service.generatePassportPhoto(
+          imageFile: file,
+          crop: largestCrop(source.size, CropPreset.passport.aspectRatio),
+        );
+        final output = img.decodeJpg(
+          File(result.processedFilePath).readAsBytesSync(),
+        )!;
+        expect(result.fileName, 'photo_passport.jpg');
+        expect(result.dimensions, (width: 630, height: 810));
+        expect((output.width, output.height), (630, 810));
+        expect(output.getPixel(315, 100).r, greaterThan(240));
+        expect(output.getPixel(315, 700).b, greaterThan(240));
+        expect(output.exif.gpsIfd.hasGPSLatitude, isFalse);
+      },
+    );
+  }
+
+  test(
+    'passport JPEG honors crop position and flattens transparency to white',
+    () async {
+      final photo = img.Image(width: 160, height: 100, numChannels: 4);
+      for (final pixel in photo) {
+        if (pixel.x < 80) pixel.setRgba(20, 25, 220, 255);
+      }
+      final file = File('${directory.path}/photo.png')
+        ..writeAsBytesSync(img.encodePng(photo));
+      final output = await pixels(
+        await service.generatePassportPhoto(
+          imageFile: file,
+          crop: const Rect.fromLTWH(80, 10, 70, 90),
+        ),
+      );
+      final center = output.getPixel(315, 405);
+      expect([center.r, center.g, center.b], [255, 255, 255]);
+      await expectLater(
+        service.generatePassportPhoto(
+          imageFile: file,
+          crop: const Rect.fromLTWH(100, 10, 70, 90),
+        ),
+        throwsA(ConversionInputIssue.invalidCrop),
+      );
     },
   );
 

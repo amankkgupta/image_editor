@@ -1,14 +1,15 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:imageeditor/src/app.dart';
+import 'package:imageeditor/src/features/image_tools/model/edit_geometry.dart';
 import 'package:imageeditor/src/features/image_tools/model/processed_image_item.dart';
 import 'package:imageeditor/src/features/image_tools/service/image_tools_service.dart';
-import 'package:imageeditor/src/features/image_tools/view/tool_result_widgets.dart';
 import 'package:imageeditor/src/features/image_tools/view/tool_action_state.dart';
-import 'package:share_plus/share_plus.dart';
+import 'package:imageeditor/src/features/image_tools/view/tool_result_widgets.dart';
 
 class RoundCornersScreen extends StatefulWidget {
   const RoundCornersScreen({super.key});
@@ -17,268 +18,229 @@ class RoundCornersScreen extends StatefulWidget {
   State<RoundCornersScreen> createState() => _RoundCornersScreenState();
 }
 
+typedef _Selection = ({File file, String name, EditSource source});
+
 class _RoundCornersScreenState extends State<RoundCornersScreen>
     with ToolActionState<RoundCornersScreen> {
   final _picker = ImagePicker();
   late final _service = ImageToolsService(workspace: workspace);
 
-  File? _selectedImage;
-  Size? _imageSize;
+  _Selection? _selection;
   ProcessedImageItem? _result;
-  double _radiusPercent = 0.24;
-  bool _showCompletedPage = false;
+  double _radiusFraction = 0.06;
   String? _statusMessage;
 
   Future<void> _pickImage() => runToolAction(() async {
-    final image = await _picker.pickImage(source: ImageSource.gallery);
-    if (!mounted || image == null) return;
-    final file = File(image.path);
-    final imageSize = await _service.getImageDimensions(file);
+    final picked = await _picker.pickImage(source: ImageSource.gallery);
+    if (!mounted || picked == null) return;
+    final file = File(picked.path);
+    final EditSource source;
+    try {
+      source = await _service.inspectForEditing(file);
+    } on ConversionInputIssue catch (issue) {
+      if (mounted) setState(() => _statusMessage = issue.message);
+      return;
+    }
     if (!mounted) return;
-    if (imageSize == null) {
+    final staged = await _service.stagePickedImage(file);
+    if (!mounted) return;
+    if (staged == null) {
       setState(() => _statusMessage = 'Unable to load that image.');
       return;
     }
-    final previousResult = _result;
+    final previous = _selection;
     setState(() {
-      _selectedImage = file;
-      _imageSize = imageSize;
-      _result = null;
-      _showCompletedPage = false;
+      _selection = (file: staged, name: picked.name, source: source);
       _statusMessage = null;
     });
-    await workspace.discard(previousResult?.processedFilePath);
+    await workspace.discard(previous?.file.path);
   }, failureMessage: 'Unable to select an image.');
 
   Future<void> _generateRoundedImage() => runToolAction(() async {
-    final image = _selectedImage;
-    if (image == null) {
-      setState(() => _statusMessage = 'Choose one image first.');
+    final selection = _selection;
+    if (selection == null) return;
+    setState(() => _statusMessage = null);
+    final ProcessedImageItem? result;
+    try {
+      result = await _service.roundCornersImage(
+        imageFile: selection.file,
+        radiusFraction: _radiusFraction,
+        originalName: selection.name,
+      );
+    } on ConversionInputIssue catch (issue) {
+      if (mounted) setState(() => _statusMessage = issue.message);
       return;
     }
-    setState(() => _statusMessage = null);
-    final result = await _service.roundCornersImage(
-      imageFile: image,
-      radiusPercent: _radiusPercent,
-    );
     if (!mounted) return;
     setState(() {
       _result = result;
-      _showCompletedPage = result != null;
-      _statusMessage = result == null
-          ? 'Generation failed.'
-          : 'Rounded image ready.';
+      if (result == null) {
+        _statusMessage = 'Unable to generate rounded corners.';
+      }
     });
   }, failureMessage: 'Unable to generate rounded corners. Try another image.');
 
   Future<void> _saveOne() => runToolAction(() async {
     final result = _result;
-    if (result == null) return;
-    final path = await _service.saveProcessedCopy(result.processedFilePath);
+    if (result == null || result.savedCopyPath != null) return;
+    final path = await _service.saveProcessedCopy(
+      result.processedFilePath,
+      fileName: result.fileName,
+      preserveExisting: true,
+    );
     if (!mounted) return;
     setState(() => _result = result.copyWith(savedCopyPath: path));
   }, failureMessage: 'Unable to save the rounded image.');
 
-  Future<void> _shareOne() => runToolAction(() async {
-    final result = _result;
-    if (result == null) return;
-    await Share.shareXFiles([XFile(result.processedFilePath)]);
-  }, failureMessage: 'Unable to share the rounded image.');
-
-  bool _handleBack() {
-    if (isBusy) return false;
-    if (_showCompletedPage) {
-      final previousResult = _result;
-      setState(() {
-        _showCompletedPage = false;
-        _result = null;
-      });
-      unawaited(workspace.discard(previousResult?.processedFilePath));
-      return false;
-    }
-    return true;
+  void _backToEditor() {
+    final previous = _result;
+    if (isBusy || previous == null) return;
+    setState(() => _result = null);
+    unawaited(workspace.discard(previous.processedFilePath));
   }
 
   @override
   Widget build(BuildContext context) {
+    final result = _result;
+    final selection = _selection;
     return PopScope(
-      canPop: !_showCompletedPage,
-      onPopInvokedWithResult: (didPop, result) {
-        if (didPop) return;
-        if (_handleBack() && context.mounted) {
-          Navigator.of(context).pop();
-        }
+      canPop: !isBusy && result == null,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _backToEditor();
       },
       child: Scaffold(
         appBar: AppBar(
           leading: IconButton(
-            onPressed: () {
-              if (_handleBack() && context.mounted) {
-                Navigator.of(context).pop();
-              }
-            },
+            tooltip: 'Back',
+            onPressed: isBusy
+                ? null
+                : result == null
+                ? () => Navigator.of(context).maybePop()
+                : _backToEditor,
             icon: const Icon(Icons.arrow_back),
           ),
-          title: Text(_showCompletedPage ? 'Rounded Image' : 'Round Corners'),
+          title: Text(result == null ? 'Round Corners' : 'Rounded Image'),
           actions: const [AppBarMenuButton()],
         ),
         body: SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.all(20),
-            child: _showCompletedPage
-                ? ListView(
-                    children: [
-                      ProcessedImageRow(
-                        item: _result!,
-                        onSave: isBusy ? null : _saveOne,
-                        onShare: isBusy ? null : _shareOne,
-                      ),
-                    ],
-                  )
-                : Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Card(
-                        child: Padding(
-                          padding: const EdgeInsets.all(18),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              FilledButton.icon(
-                                onPressed: isBusy ? null : _pickImage,
-                                icon: const Icon(
-                                  Icons.add_photo_alternate_outlined,
-                                ),
-                                label: Text(
-                                  _selectedImage == null
-                                      ? 'Choose image'
-                                      : 'Choose another image',
-                                ),
-                              ),
-                              const SizedBox(height: 16),
-                              Text(
-                                'Corner radius: ${(_radiusPercent * 100).round()}%',
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w700,
-                                  fontSize: 16,
-                                ),
-                              ),
-                              const SizedBox(height: 10),
-                              SizedBox(
-                                width: double.infinity,
-                                child: SliderTheme(
-                                  data: SliderTheme.of(context).copyWith(
-                                    overlayShape:
-                                        SliderComponentShape.noOverlay,
-                                  ),
-                                  child: Slider(
-                                    value: _radiusPercent,
-                                    min: 0,
-                                    max: 2,
-                                    divisions: 200,
-                                    padding: EdgeInsets.zero,
-                                    onChanged: isBusy
-                                        ? null
-                                        : (value) {
-                                            setState(
-                                              () => _radiusPercent = value,
-                                            );
-                                          },
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                      if (_statusMessage != null) ...[
-                        const SizedBox(height: 12),
-                        Text(
-                          _statusMessage!,
-                          style: TextStyle(
-                            color: Theme.of(context).colorScheme.primary,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ],
-                      const SizedBox(height: 16),
-                      Expanded(
-                        child: _selectedImage == null
-                            ? const ToolPlaceholder(
-                                title:
-                                    'Choose one image to preview rounded corners',
-                              )
-                            : Card(
-                                child: Padding(
-                                  padding: const EdgeInsets.all(20),
-                                  child: Column(
-                                    children: [
-                                      Expanded(
-                                        child: Center(
-                                          child: _RoundedPreview(
-                                            imageFile: _selectedImage!,
-                                            imageSize: _imageSize!,
-                                            radiusPercent: _radiusPercent,
-                                          ),
-                                        ),
-                                      ),
-                                      const SizedBox(height: 16),
-                                      SizedBox(
-                                        width: double.infinity,
-                                        child: FilledButton(
-                                          onPressed: isBusy
-                                              ? null
-                                              : _generateRoundedImage,
-                                          child: Padding(
-                                            padding: const EdgeInsets.symmetric(
-                                              vertical: 14,
-                                            ),
-                                            child: Text(
-                                              isBusy
-                                                  ? 'Generating...'
-                                                  : 'Generate',
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                      ),
-                    ],
-                  ),
-          ),
+          child: result == null
+              ? _buildEditor(selection)
+              : _buildResult(result),
         ),
+        bottomNavigationBar: result == null && selection != null
+            ? SafeArea(
+                minimum: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+                child: FilledButton(
+                  onPressed: isBusy ? null : _generateRoundedImage,
+                  child: Text(isBusy ? 'Generating…' : 'Generate'),
+                ),
+              )
+            : null,
       ),
     );
   }
+
+  Widget _buildEditor(_Selection? selection) {
+    final radiusLabel = '${(_radiusFraction * 100).round()}%';
+    return LayoutBuilder(
+      builder: (context, constraints) => ListView(
+        padding: const EdgeInsets.all(20),
+        children: [
+          Align(
+            alignment: Alignment.centerLeft,
+            child: FilledButton.icon(
+              onPressed: isBusy ? null : _pickImage,
+              icon: const Icon(Icons.add_photo_alternate_outlined),
+              label: Text(
+                selection == null ? 'Choose image' : 'Choose another image',
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          if (_statusMessage case final message?) ...[
+            Text(message),
+            const SizedBox(height: 12),
+          ],
+          if (selection == null)
+            const Text('Choose one image to preview rounded corners.')
+          else ...[
+            if (selection.source.multipleFrames)
+              const Text('Only the first frame will be exported.'),
+            SizedBox(
+              height: math.min(constraints.maxHeight * 0.62, 420.0),
+              child: Center(
+                child: _RoundedPreview(
+                  selection: selection,
+                  radiusFraction: _radiusFraction,
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Text('Corner radius: $radiusLabel of the shorter side'),
+            Slider(
+              value: _radiusFraction,
+              max: maxCornerRadiusFraction,
+              divisions: 50,
+              label: radiusLabel,
+              semanticFormatterCallback: (value) =>
+                  '${(value * 100).round()} percent of the shorter side',
+              onChanged: isBusy
+                  ? null
+                  : (value) => setState(() => _radiusFraction = value),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildResult(ProcessedImageItem result) => ListView(
+    padding: const EdgeInsets.all(20),
+    children: [
+      Builder(
+        builder: (origin) => ProcessedImageRow(
+          item: result,
+          previewFit: BoxFit.contain,
+          showTransparency: true,
+          onSave: isBusy || result.savedCopyPath != null ? null : _saveOne,
+          onShare: isBusy
+              ? null
+              : () => runToolAction(
+                  () => shareEditedImages([result], origin),
+                  failureMessage: 'Unable to share the rounded image.',
+                ),
+        ),
+      ),
+    ],
+  );
 }
 
 class _RoundedPreview extends StatelessWidget {
   const _RoundedPreview({
-    required this.imageFile,
-    required this.imageSize,
-    required this.radiusPercent,
+    required this.selection,
+    required this.radiusFraction,
   });
 
-  final File imageFile;
-  final Size imageSize;
-  final double radiusPercent;
+  final _Selection selection;
+  final double radiusFraction;
 
   @override
   Widget build(BuildContext context) {
+    final source = selection.source;
     return AspectRatio(
-      aspectRatio: imageSize.width / imageSize.height,
+      aspectRatio: source.size.aspectRatio,
       child: LayoutBuilder(
-        builder: (context, constraints) {
-          final maxRadius =
-              (constraints.biggest.shortestSide * 0.25) * radiusPercent;
-          return ClipRRect(
-            borderRadius: BorderRadius.circular(maxRadius),
-            child: ImageFilePreview(imageFile, fit: BoxFit.cover),
-          );
-        },
+        builder: (context, constraints) => TransparencyBackground(
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(
+              cornerRadius(constraints.biggest, radiusFraction),
+            ),
+            child: TickerMode(
+              enabled: !source.multipleFrames,
+              child: ImageFilePreview(selection.file, fit: BoxFit.fill),
+            ),
+          ),
+        ),
       ),
     );
   }

@@ -85,6 +85,39 @@ class ToolPlaceholder extends StatelessWidget {
   }
 }
 
+class TransparencyBackground extends StatelessWidget {
+  const TransparencyBackground({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) =>
+      CustomPaint(painter: const _Checkerboard(), child: child);
+}
+
+class _Checkerboard extends CustomPainter {
+  const _Checkerboard();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    const tile = 8.0;
+    final bounds = Offset.zero & size;
+    canvas.drawRect(bounds, Paint()..color = const Color(0xFFFFFFFF));
+    final alternate = Paint()..color = const Color(0xFFE2E8F0);
+    canvas.save();
+    canvas.clipRect(bounds);
+    for (var row = 0; row * tile < size.height; row++) {
+      for (var x = (row % 2) * tile; x < size.width; x += 2 * tile) {
+        canvas.drawRect(Rect.fromLTWH(x, row * tile, tile, tile), alternate);
+      }
+    }
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(_Checkerboard oldDelegate) => false;
+}
+
 class ProcessedImageRow extends StatelessWidget {
   const ProcessedImageRow({
     super.key,
@@ -92,12 +125,16 @@ class ProcessedImageRow extends StatelessWidget {
     required this.onSave,
     required this.onShare,
     this.fileName,
+    this.previewFit = BoxFit.cover,
+    this.showTransparency = false,
   });
 
   final ProcessedImageItem item;
   final VoidCallback? onSave;
   final VoidCallback? onShare;
   final String? fileName;
+  final BoxFit previewFit;
+  final bool showTransparency;
 
   @override
   Widget build(BuildContext context) {
@@ -116,6 +153,8 @@ class ProcessedImageRow extends StatelessWidget {
     return ImageResultCard(
       file: File(item.processedFilePath),
       fileName: fileName ?? item.fileName ?? convertedFileName,
+      previewFit: previewFit,
+      showTransparency: showTransparency,
       details: [
         if (item.dimensions case (width: final width, height: final height))
           Text('$width × $height px · ${item.outputFormat}'),
@@ -149,6 +188,8 @@ class ImageResultCard extends StatelessWidget {
     required this.onSave,
     required this.onShare,
     this.savedCopyPath,
+    this.previewFit = BoxFit.cover,
+    this.showTransparency = false,
   });
 
   final File file;
@@ -156,10 +197,18 @@ class ImageResultCard extends StatelessWidget {
   final List<Widget> details;
   final VoidCallback? onSave;
   final VoidCallback? onShare;
+  final BoxFit previewFit;
+  final bool showTransparency;
   final String? savedCopyPath;
 
   @override
   Widget build(BuildContext context) {
+    final preview = ImageFilePreview(
+      file,
+      width: 88,
+      height: 88,
+      fit: previewFit,
+    );
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
@@ -173,7 +222,9 @@ class ImageResultCard extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               ClipRRect(
-                borderRadius: BorderRadius.circular(18),
+                borderRadius: previewFit == BoxFit.contain
+                    ? BorderRadius.zero
+                    : BorderRadius.circular(18),
                 child: file.path.toLowerCase().endsWith('.pdf')
                     ? Container(
                         width: 88,
@@ -186,7 +237,9 @@ class ImageResultCard extends StatelessWidget {
                           color: Color(0xFF475569),
                         ),
                       )
-                    : ImageFilePreview(file, width: 88, height: 88),
+                    : showTransparency
+                    ? TransparencyBackground(child: preview)
+                    : preview,
               ),
               const SizedBox(width: 14),
               Expanded(

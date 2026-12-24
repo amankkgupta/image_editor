@@ -18,6 +18,11 @@ typedef PixelCrop = ({int x, int y, int width, int height});
 
 String pixelSizeLabel(PixelSize size) => '${size.width} × ${size.height} px';
 
+const maxCornerRadiusFraction = 0.5;
+
+double cornerRadius(Size size, double fraction) =>
+    size.shortestSide * fraction.clamp(0.0, maxCornerRadiusFraction);
+
 bool validResizeInput(int? width, int? height, ResizeMode mode) {
   if (mode != ResizeMode.fit) return isValidOutputSize(width, height);
   if (width == null && height == null) return false;

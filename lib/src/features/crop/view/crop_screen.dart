@@ -15,26 +15,10 @@ import 'package:imageeditor/src/features/image_tools/view/tool_action_state.dart
 import 'package:imageeditor/src/features/image_tools/view/tool_result_widgets.dart';
 
 class CropScreen extends StatefulWidget {
-  const CropScreen({
-    super.key,
-    this.initialPreset = CropPreset.square,
-    this.screenTitle = 'Crop',
-    this.completedTitle = 'Cropped Image',
-    this.description = 'Crop a single image with draggable corners.',
-    this.emptyTitle = 'Choose one image to start cropping',
-    this.actionLabel = 'Crop image',
-    this.processingLabel = 'Cropping...',
-    this.successMessage = 'Crop complete.',
-  });
+  const CropScreen({super.key}) : _passport = false;
+  const CropScreen.passport({super.key}) : _passport = true;
 
-  final CropPreset initialPreset;
-  final String screenTitle;
-  final String completedTitle;
-  final String description;
-  final String emptyTitle;
-  final String actionLabel;
-  final String processingLabel;
-  final String successMessage;
+  final bool _passport;
 
   @override
   State<CropScreen> createState() => _CropScreenState();
@@ -46,7 +30,9 @@ class _CropScreenState extends State<CropScreen>
     with ToolActionState<CropScreen> {
   final _picker = ImagePicker();
   late final _service = ImageToolsService(workspace: workspace);
-  late CropPreset _preset = widget.initialPreset;
+  late CropPreset _preset = widget._passport
+      ? CropPreset.passport
+      : CropPreset.square;
 
   _Selection? _selection;
   Rect? _cropRect;
@@ -55,6 +41,11 @@ class _CropScreenState extends State<CropScreen>
   bool _pad = false;
   bool _jpeg = false;
   Color _background = Colors.white;
+
+  String get _imageLabel =>
+      widget._passport ? 'passport image' : 'cropped image';
+  String get _successMessage =>
+      widget._passport ? 'Passport image ready.' : 'Crop complete.';
 
   Future<void> _pickImage() => runToolAction(() async {
     final picked = await _picker.pickImage(source: ImageSource.gallery);
@@ -86,29 +77,37 @@ class _CropScreenState extends State<CropScreen>
   Future<void> _cropImage() => runToolAction(() async {
     final selection = _selection;
     if (selection == null) return;
-    final crop = cropPixels(_cropRect!, selection.source.size);
     final ProcessedImageItem? result;
     try {
-      result = _pad
-          ? await _service.cropImageFitToAspectRatio(
-              imageFile: selection.file,
-              aspectRatio: _preset.aspectRatio!,
-              backgroundColor: _background,
-              circular: _preset.isCircular,
-              jpeg: _jpeg,
-              originalName: selection.name,
-            )
-          : await _service.cropImageByBounds(
-              imageFile: selection.file,
-              x: crop.x,
-              y: crop.y,
-              width: crop.width,
-              height: crop.height,
-              circular: _preset.isCircular,
-              jpeg: _jpeg,
-              background: _background,
-              originalName: selection.name,
-            );
+      if (widget._passport) {
+        result = await _service.generatePassportPhoto(
+          imageFile: selection.file,
+          crop: _cropRect!,
+          originalName: selection.name,
+        );
+      } else if (_pad) {
+        result = await _service.cropImageFitToAspectRatio(
+          imageFile: selection.file,
+          aspectRatio: _preset.aspectRatio!,
+          backgroundColor: _background,
+          circular: _preset.isCircular,
+          jpeg: _jpeg,
+          originalName: selection.name,
+        );
+      } else {
+        final crop = cropPixels(_cropRect!, selection.source.size);
+        result = await _service.cropImageByBounds(
+          imageFile: selection.file,
+          x: crop.x,
+          y: crop.y,
+          width: crop.width,
+          height: crop.height,
+          circular: _preset.isCircular,
+          jpeg: _jpeg,
+          background: _background,
+          originalName: selection.name,
+        );
+      }
     } on ConversionInputIssue catch (issue) {
       if (mounted) setState(() => _statusMessage = issue.message);
       return;
@@ -116,9 +115,9 @@ class _CropScreenState extends State<CropScreen>
     if (!mounted) return;
     setState(() {
       _result = result;
-      _statusMessage = result == null ? 'Crop failed.' : widget.successMessage;
+      _statusMessage = result == null ? 'Crop failed.' : _successMessage;
     });
-  }, failureMessage: 'Crop failed. Try another image.');
+  }, failureMessage: 'Unable to create the $_imageLabel. Try another image.');
 
   void _backToEditor() {
     if (isBusy) return;
@@ -142,9 +141,9 @@ class _CropScreenState extends State<CropScreen>
     if (!mounted) return;
     setState(() {
       _result = result.copyWith(savedCopyPath: path);
-      _statusMessage = 'Saved cropped image.';
+      _statusMessage = 'Saved $_imageLabel.';
     });
-  }, failureMessage: 'Unable to save the cropped image.');
+  }, failureMessage: 'Unable to save the $_imageLabel.');
 
   void _selectPreset(CropPreset preset) {
     if (_preset == preset) return;
@@ -238,7 +237,9 @@ class _CropScreenState extends State<CropScreen>
             icon: const Icon(Icons.arrow_back),
           ),
           title: Text(
-            result == null ? widget.screenTitle : widget.completedTitle,
+            widget._passport
+                ? (result == null ? 'Passport Size' : 'Passport Image')
+                : (result == null ? 'Crop' : 'Cropped Image'),
           ),
           actions: const [AppBarMenuButton()],
         ),
@@ -246,10 +247,7 @@ class _CropScreenState extends State<CropScreen>
           child: result == null ? _buildEditor(padding) : _buildResult(result),
         ),
         bottomNavigationBar: result == null && selection != null
-            ? _buildCropAction(
-                cropPixels(_cropRect!, selection.source.size),
-                padding,
-              )
+            ? _buildCropAction(selection, padding)
             : null,
       ),
     );
@@ -263,13 +261,19 @@ class _CropScreenState extends State<CropScreen>
         children: [
           _chooseImage(),
           const SizedBox(height: 12),
-          Text(widget.description),
+          Text(
+            widget._passport
+                ? 'Turn a photo into a $passportPhotoWidth × $passportPhotoHeight px JPG.'
+                : 'Crop a single image with draggable corners.',
+          ),
           if (_statusMessage case final message?) ...[
             const SizedBox(height: 8),
             Text(message),
           ],
-          const SizedBox(height: 12),
-          Text(widget.emptyTitle),
+          if (!widget._passport) ...[
+            const SizedBox(height: 12),
+            const Text('Choose one image to start cropping'),
+          ],
         ],
       );
     }
@@ -309,10 +313,18 @@ class _CropScreenState extends State<CropScreen>
   );
 
   Widget _buildCropAction(
-    PixelCrop crop,
+    _Selection selection,
     ({PixelSize canvas, PixelSize content})? padding,
   ) {
-    final size = padding?.canvas ?? (width: crop.width, height: crop.height);
+    final PixelSize size;
+    if (widget._passport) {
+      size = (width: passportPhotoWidth, height: passportPhotoHeight);
+    } else if (padding != null) {
+      size = padding.canvas;
+    } else {
+      final crop = cropPixels(_cropRect!, selection.source.size);
+      size = (width: crop.width, height: crop.height);
+    }
     final validSize = isValidOutputSize(size.width, size.height);
     return SafeArea(
       minimum: const EdgeInsets.fromLTRB(16, 8, 16, 12),
@@ -321,7 +333,9 @@ class _CropScreenState extends State<CropScreen>
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            padding == null
+            widget._passport
+                ? '${pixelSizeLabel(size)} · JPG'
+                : padding == null
                 ? 'Output ${pixelSizeLabel(size)}'
                 : 'Canvas ${pixelSizeLabel(size)} · Image ${pixelSizeLabel(padding.content)}',
             style: const TextStyle(fontWeight: FontWeight.w600),
@@ -331,7 +345,11 @@ class _CropScreenState extends State<CropScreen>
           const SizedBox(height: 4),
           FilledButton(
             onPressed: isBusy || !validSize ? null : _cropImage,
-            child: Text(isBusy ? widget.processingLabel : widget.actionLabel),
+            child: Text(
+              widget._passport
+                  ? (isBusy ? 'Generating…' : 'Generate')
+                  : (isBusy ? 'Cropping...' : 'Crop image'),
+            ),
           ),
         ],
       ),
@@ -349,54 +367,56 @@ class _CropScreenState extends State<CropScreen>
         if (selection.source.multipleFrames)
           const Text('Only the first frame will be exported.'),
         const SizedBox(height: 12),
-        const Text(
-          'Aspect ratio',
-          style: TextStyle(fontWeight: FontWeight.w600),
-        ),
-        SizedBox(
-          height: 46,
-          child: ListView.separated(
-            scrollDirection: Axis.horizontal,
-            itemCount: CropPreset.values.length,
-            separatorBuilder: (_, _) => const SizedBox(width: 8),
-            itemBuilder: (context, index) {
-              final preset = CropPreset.values[index];
-              return ChoiceChip(
-                label: Text(preset.label),
-                selected: preset == _preset,
-                onSelected: isBusy ? null : (_) => _selectPreset(preset),
-                showCheckmark: false,
-              );
-            },
-          ),
-        ),
-        if (_preset.aspectRatio != null)
-          CheckboxListTile(
-            contentPadding: EdgeInsets.zero,
-            controlAffinity: ListTileControlAffinity.leading,
-            title: const Text('Pad to aspect ratio'),
-            value: _pad,
-            onChanged: isBusy
-                ? null
-                : (value) => setState(() {
-                    _pad = value ?? false;
-                    _statusMessage = null;
-                  }),
-          ),
-        EditOutputControls(
-          jpeg: _jpeg,
-          background: _background,
-          showPaddingBackground: _pad,
-          onFormatChanged: isBusy
-              ? null
-              : (value) => setState(() => _jpeg = value),
-          onBackgroundChanged: isBusy
-              ? null
-              : (value) => setState(() => _background = value),
-        ),
+        if (widget._passport)
+          const Text('Drag the frame to move it. Drag a corner to resize it.')
+        else
+          ..._buildCropOptions(),
       ],
     );
   }
+
+  List<Widget> _buildCropOptions() => [
+    const Text('Aspect ratio', style: TextStyle(fontWeight: FontWeight.w600)),
+    SizedBox(
+      height: 46,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        itemCount: CropPreset.values.length,
+        separatorBuilder: (_, _) => const SizedBox(width: 8),
+        itemBuilder: (context, index) {
+          final preset = CropPreset.values[index];
+          return ChoiceChip(
+            label: Text(preset.label),
+            selected: preset == _preset,
+            onSelected: isBusy ? null : (_) => _selectPreset(preset),
+            showCheckmark: false,
+          );
+        },
+      ),
+    ),
+    if (_preset.aspectRatio != null)
+      CheckboxListTile(
+        contentPadding: EdgeInsets.zero,
+        controlAffinity: ListTileControlAffinity.leading,
+        title: const Text('Pad to aspect ratio'),
+        value: _pad,
+        onChanged: isBusy
+            ? null
+            : (value) => setState(() {
+                _pad = value ?? false;
+                _statusMessage = null;
+              }),
+      ),
+    EditOutputControls(
+      jpeg: _jpeg,
+      background: _background,
+      showPaddingBackground: _pad,
+      onFormatChanged: isBusy ? null : (value) => setState(() => _jpeg = value),
+      onBackgroundChanged: isBusy
+          ? null
+          : (value) => setState(() => _background = value),
+    ),
+  ];
 
   Widget _buildPreview(
     _Selection selection,
@@ -428,7 +448,7 @@ class _CropScreenState extends State<CropScreen>
             enabled: !selection.source.multipleFrames,
             child: ImageFilePreview(selection.file, fit: BoxFit.fill),
           );
-          final image = _jpeg
+          final image = _jpeg || widget._passport
               ? ColoredBox(color: _background, child: preview)
               : preview;
           if (padding != null) {
@@ -520,17 +540,18 @@ class _CropScreenState extends State<CropScreen>
   Widget _buildResult(ProcessedImageItem result) => ListView(
     padding: const EdgeInsets.all(20),
     children: [
-      Text(_statusMessage ?? widget.successMessage),
+      Text(_statusMessage ?? _successMessage),
       const SizedBox(height: 12),
       Builder(
         builder: (origin) => ProcessedImageRow(
           item: result,
+          previewFit: widget._passport ? BoxFit.contain : BoxFit.cover,
           onSave: isBusy || result.savedCopyPath != null ? null : _saveOne,
           onShare: isBusy
               ? null
               : () => runToolAction(
                   () => shareEditedImages([result], origin),
-                  failureMessage: 'Unable to share the cropped image.',
+                  failureMessage: 'Unable to share the $_imageLabel.',
                 ),
         ),
       ),

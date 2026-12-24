@@ -75,13 +75,16 @@ void main() {
           : files.map((file) => file.path).toList(),
     );
     await tester.pumpWidget(const ImageCompressorApp());
+    await tester.ensureVisible(find.text(tool));
+    await tester.pumpAndSettle();
     await tester.tap(find.text(tool));
     await tester.pumpAndSettle();
-    await tap(tester, tool == 'Crop' ? 'Choose image' : 'Choose images');
-    await waitFor(
-      tester,
-      tool == 'Crop' ? 'Crop image' : '${files.length} selected',
-    );
+    await tap(tester, tool == 'Resize' ? 'Choose images' : 'Choose image');
+    await waitFor(tester, switch (tool) {
+      'Resize' => '${files.length} selected',
+      'Crop' => 'Crop image',
+      _ => 'Generate',
+    });
   }
 
   Future<void> closeTool(WidgetTester tester) async {
@@ -135,6 +138,78 @@ void main() {
       );
       expect(tester.takeException(), isNull);
       semantics.dispose();
+      await closeTool(tester);
+    },
+  );
+
+  testWidgets('Passport Size locks the editor and saves and shares the JPG', (
+    tester,
+  ) async {
+    setViewport(tester, const Size(390, 700));
+    final input = png('portrait', 160, 100);
+    await select(tester, 'Passport Size', [input]);
+    expect(find.byType(ChoiceChip), findsNothing);
+    expect(find.text('Pad to aspect ratio'), findsNothing);
+    expect(find.text('Output format'), findsNothing);
+    expect(find.text('630 × 810 px · JPG'), findsOneWidget);
+
+    await tap(tester, 'Generate');
+    await waitFor(tester, 'Passport Image');
+    final card = tester.widget<ImageResultCard>(find.byType(ImageResultCard));
+    expect(card.fileName, 'portrait_passport.jpg');
+    final output = img.decodeJpg(card.file.readAsBytesSync())!;
+    expect((output.width, output.height), (630, 810));
+
+    String? savedName;
+    String? sharedPath;
+    messenger.setMockMethodCallHandler(gallery, (call) async {
+      savedName = call.arguments['fileName'] as String;
+      return {'isSuccess': true};
+    });
+    messenger.setMockMethodCallHandler(sharing, (call) async {
+      sharedPath = (call.arguments['paths'] as List).single as String;
+      return 'dev.fluttercommunity.plus/share/unavailable';
+    });
+    await tap(tester, 'Save');
+    await waitFor(tester, 'Saved passport image.');
+    expect(savedName, card.fileName);
+    await tap(tester, 'Share');
+    await tester.pumpAndSettle();
+    expect(sharedPath, card.file.path);
+
+    await tester.tap(find.byTooltip('Back'));
+    await waitFor(tester, 'Generate');
+    expect(find.text('Choose another image'), findsOneWidget);
+    await closeTool(tester);
+  });
+
+  testWidgets(
+    'Round Corners previews the radius and exports a transparent PNG',
+    (tester) async {
+      setViewport(tester, const Size(390, 700));
+      final source = png('landscape', 160, 100);
+      await select(tester, 'Round Corners', [source]);
+      final slider = find.byType(Slider);
+      expect(tester.widget<Slider>(slider).max, 0.5);
+      final track = tester.getRect(slider);
+      await tester.tapAt(Offset(track.right - 5, track.center.dy));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Corner radius: 50% of the shorter side'),
+        findsOneWidget,
+      );
+
+      await tap(tester, 'Generate');
+      await waitFor(tester, 'Rounded Image');
+      final card = tester.widget<ImageResultCard>(find.byType(ImageResultCard));
+      expect(card.fileName, 'landscape_rounded.png');
+      expect(card.showTransparency, isTrue);
+      final output = img.decodePng(card.file.readAsBytesSync())!;
+      expect((output.width, output.height), (160, 100));
+      expect(output.getPixel(0, 0).a, 0);
+      expect(output.getPixel(80, 50).a, 255);
+      expect(find.text('Save'), findsOneWidget);
+      expect(find.text('Share'), findsOneWidget);
       await closeTool(tester);
     },
   );
