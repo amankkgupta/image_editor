@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:imageeditor/src/features/collage/view/collage_screen.dart';
 import 'package:imageeditor/src/features/compressor/view/compressor_screen.dart';
 import 'package:imageeditor/src/features/convert/view/convert_screen.dart';
 import 'package:imageeditor/src/features/crop/view/crop_screen.dart';
@@ -17,6 +18,7 @@ class AppRoutes {
   static const crop = '/crop';
   static const resize = '/resize';
   static const mergeImages = '/merge-images';
+  static const collage = '/collage';
   static const roundCorners = '/round-corners';
   static const passportSize = '/passport-size';
 }
@@ -73,6 +75,11 @@ class ImageCompressorApp extends StatelessWidget {
           case AppRoutes.mergeImages:
             return MaterialPageRoute<void>(
               builder: (_) => const MergeScreen(),
+              settings: settings,
+            );
+          case AppRoutes.collage:
+            return MaterialPageRoute<void>(
+              builder: (_) => const CollageScreen(),
               settings: settings,
             );
           case AppRoutes.roundCorners:

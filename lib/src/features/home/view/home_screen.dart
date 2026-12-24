@@ -59,6 +59,11 @@ class HomeScreen extends StatelessWidget {
                 onTap: () => _open(context, AppRoutes.mergeImages),
               ),
               _MenuTile(
+                title: 'Collage',
+                icon: Icons.grid_on_outlined,
+                onTap: () => _open(context, AppRoutes.collage),
+              ),
+              _MenuTile(
                 title: 'Round Corners',
                 icon: Icons.rounded_corner_outlined,
                 onTap: () => _open(context, AppRoutes.roundCorners),
@@ -121,6 +126,15 @@ class HomeScreen extends StatelessWidget {
                         description: 'Join images vertically or horizontally.',
                         icon: Icons.collections_outlined,
                         onTap: () => _open(context, AppRoutes.mergeImages),
+                      ),
+                    ),
+                    SizedBox(
+                      width: itemWidth,
+                      child: _ToolCard(
+                        title: 'Collage',
+                        description: 'Arrange photos for posts and stories.',
+                        icon: Icons.grid_on_outlined,
+                        onTap: () => _open(context, AppRoutes.collage),
                       ),
                     ),
                     SizedBox(
