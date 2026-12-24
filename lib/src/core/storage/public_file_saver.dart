@@ -41,7 +41,7 @@ class PublicFileSaver {
     }
 
     try {
-      return await saveToDownloads(
+      return await _saveToPublicStorage(
         sourceFile: sourceFile,
         fileName: fileName,
         mimeType: mimeType,
@@ -56,7 +56,7 @@ class PublicFileSaver {
     }
   }
 
-  static Future<String> saveToDownloads({
+  static Future<String> _saveToPublicStorage({
     required File sourceFile,
     required String fileName,
     String? mimeType,
@@ -65,14 +65,14 @@ class PublicFileSaver {
 
     if (Platform.isAndroid) {
       final savedPath = await _channel
-          .invokeMethod<String>('saveToDownloads', <String, dynamic>{
+          .invokeMethod<String>('saveToPublicStorage', <String, dynamic>{
             'filePath': sourceFile.path,
             'fileName': fileName,
             'mimeType': resolvedMime,
             'subDir': albumName,
           });
       if (savedPath == null || savedPath.isEmpty) {
-        throw StateError('Failed to save file to Downloads');
+        throw StateError('Failed to save file to public storage');
       }
       return savedPath;
     }

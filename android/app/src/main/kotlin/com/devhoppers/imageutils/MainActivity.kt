@@ -25,7 +25,7 @@ class MainActivity : FlutterActivity() {
             StandardMethodCodec.INSTANCE,
             messenger.makeBackgroundTaskQueue(),
         ).setMethodCallHandler { call, result ->
-                if (call.method != "saveToDownloads") {
+                if (call.method != "saveToPublicStorage") {
                     result.notImplemented()
                     return@setMethodCallHandler
                 }
@@ -41,7 +41,7 @@ class MainActivity : FlutterActivity() {
                 }
 
                 try {
-                    val savedPath = saveToPublicDownloads(
+                    val savedPath = saveToPublicStorage(
                         sourcePath = filePath,
                         fileName = fileName,
                         mimeType = mimeType,
@@ -54,7 +54,7 @@ class MainActivity : FlutterActivity() {
             }
     }
 
-    private fun saveToPublicDownloads(
+    private fun saveToPublicStorage(
         sourcePath: String,
         fileName: String,
         mimeType: String,
@@ -65,10 +65,17 @@ class MainActivity : FlutterActivity() {
             throw IOException("Source file does not exist: $sourcePath")
         }
 
-        val relativePath = if (subDir.isBlank()) {
-            Environment.DIRECTORY_DOWNLOADS
+        val useDocuments = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+            mimeType == "application/pdf"
+        val publicDirectory = if (useDocuments) {
+            Environment.DIRECTORY_DOCUMENTS
         } else {
-            "${Environment.DIRECTORY_DOWNLOADS}/$subDir"
+            Environment.DIRECTORY_DOWNLOADS
+        }
+        val relativePath = if (subDir.isBlank()) {
+            publicDirectory
+        } else {
+            "$publicDirectory/$subDir"
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -80,9 +87,13 @@ class MainActivity : FlutterActivity() {
             }
 
             val resolver = applicationContext.contentResolver
-            val collection = MediaStore.Downloads.EXTERNAL_CONTENT_URI
+            val collection = if (useDocuments) {
+                MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+            } else {
+                MediaStore.Downloads.EXTERNAL_CONTENT_URI
+            }
             val uri = resolver.insert(collection, values)
-                ?: throw IOException("Failed to create Downloads MediaStore entry")
+                ?: throw IOException("Failed to create MediaStore entry in $relativePath")
 
             try {
                 resolver.openOutputStream(uri)?.use { output ->
@@ -92,7 +103,7 @@ class MainActivity : FlutterActivity() {
                 values.clear()
                 values.put(MediaStore.MediaColumns.IS_PENDING, 0)
                 if (resolver.update(uri, values, null, null) == 0) {
-                    throw IOException("Failed to publish Downloads entry for $fileName")
+                    throw IOException("Failed to publish MediaStore entry for $fileName")
                 }
             } catch (error: Exception) {
                 resolver.delete(uri, null, null)
