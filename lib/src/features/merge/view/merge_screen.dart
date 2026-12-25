@@ -1,5 +1,6 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'dart:async';
-import 'dart:io';
+import 'package:imageeditor/src/core/storage/processing_file.dart';
 
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
@@ -34,12 +35,18 @@ class _MergeScreenState extends State<MergeScreen>
   Future<void> _pickImages() => runToolAction(() async {
     final picked = await _picker.pickMultiImage(limit: maxMergeImages);
     if (!mounted || picked.isEmpty) return;
+    final files = await workspace.pickAll(picked.take(maxMergeImages));
+    if (!mounted) return;
+    final previous = List<File>.of(_images);
     setState(() {
       _images
         ..clear()
-        ..addAll(picked.take(maxMergeImages).map((image) => File(image.path)));
+        ..addAll(files);
       _mergeIssue = null;
     });
+    for (final file in previous) {
+      await workspace.discard(file.path);
+    }
     if (picked.length > maxMergeImages) {
       showToolMessage('Selected the first $maxMergeImages images.');
     }
@@ -277,7 +284,8 @@ class _MergeScreenState extends State<MergeScreen>
               onPressed: isBusy
                   ? null
                   : () => setState(() {
-                      _images.removeAt(index);
+                      final removed = _images.removeAt(index);
+                      unawaited(workspace.discard(removed.path));
                       _mergeIssue = null;
                     }),
               icon: const Icon(Icons.close),
@@ -304,7 +312,7 @@ class _MergeScreenState extends State<MergeScreen>
             previewFit: BoxFit.contain,
             previewHeight: 320,
             savedCopyPath: result.savedCopyPath,
-            onSave: isBusy || result.savedCopyPath != null
+            onSave: isBusy || (!kIsWeb && result.savedCopyPath != null)
                 ? null
                 : () => _save(result),
             onShare: isBusy

@@ -1,4 +1,7 @@
-import 'dart:io';
+import 'dart:async';
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:imageeditor/src/core/storage/public_file_saver.dart';
+import 'package:imageeditor/src/core/storage/processing_file.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -64,9 +67,10 @@ class _ResizeScreenState extends State<ResizeScreen>
     final picked = await _picker.pickMultiImage();
     if (!mounted || picked.isEmpty) return;
     final selected = <_SelectedImage>[];
-    for (final image in picked.take(_maxSelectionCount)) {
+    final files = await workspace.pickAll(picked.take(_maxSelectionCount));
+    for (final (index, file) in files.indexed) {
       if (!mounted) return;
-      final file = File(image.path);
+      final image = picked[index];
       try {
         final source = await _service.inspectForEditing(file);
         selected.add((
@@ -92,6 +96,7 @@ class _ResizeScreenState extends State<ResizeScreen>
       }
     }
     if (!mounted) return;
+    final previous = _images;
     setState(() {
       _images = selected;
       _failures = [];
@@ -99,6 +104,9 @@ class _ResizeScreenState extends State<ResizeScreen>
           ? 'Only the first $_maxSelectionCount images were selected.'
           : null;
     });
+    for (final image in previous) {
+      await workspace.discard(image.file.path);
+    }
   }, failureMessage: 'Unable to select images. Please try again.');
 
   PixelSize? _plannedSize(_SelectedImage image) {
@@ -348,7 +356,8 @@ class _ResizeScreenState extends State<ResizeScreen>
         onRemove: isBusy
             ? null
             : () => setState(() {
-                _images.removeAt(index);
+                final removed = _images.removeAt(index);
+                unawaited(workspace.discard(removed.file.path));
                 _clearStatus();
               }),
       ),
@@ -416,6 +425,19 @@ class _ResizeResultStepState extends State<_ResizeResultStep>
   }
 
   Future<void> _saveAll() => runToolAction(() async {
+    if (kIsWeb) {
+      PublicFileSaver.downloadAll([
+        for (final item in _results)
+          (
+            file: File(item.processedFilePath),
+            name:
+                item.fileName ??
+                File(item.processedFilePath).uri.pathSegments.last,
+          ),
+      ]);
+      setState(() => _statusMessage = 'Download started.');
+      return;
+    }
     var saved = 0;
     for (var index = 0; index < _results.length && mounted; index++) {
       if (_results[index].savedCopyPath != null) continue;
@@ -453,21 +475,29 @@ class _ResizeResultStepState extends State<_ResizeResultStep>
             children: [
               Expanded(
                 child: FilledButton.icon(
-                  onPressed: isBusy || allSaved ? null : _saveAll,
+                  onPressed: isBusy || (!kIsWeb && allSaved) ? null : _saveAll,
                   icon: const Icon(Icons.download_outlined),
-                  label: Text(allSaved ? 'All saved' : 'Save all'),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Builder(
-                  builder: (origin) => OutlinedButton.icon(
-                    onPressed: isBusy ? null : () => _share(_results, origin),
-                    icon: const Icon(Icons.share_outlined),
-                    label: const Text('Share all'),
+                  label: Text(
+                    kIsWeb
+                        ? 'Download all'
+                        : allSaved
+                        ? 'All saved'
+                        : 'Save all',
                   ),
                 ),
               ),
+              if (!kIsWeb) ...[
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Builder(
+                    builder: (origin) => OutlinedButton.icon(
+                      onPressed: isBusy ? null : () => _share(_results, origin),
+                      icon: const Icon(Icons.share_outlined),
+                      label: const Text('Share all'),
+                    ),
+                  ),
+                ),
+              ],
             ],
           ),
         ),
@@ -486,14 +516,16 @@ class _ResizeResultStepState extends State<_ResizeResultStep>
                 Builder(
                   builder: (origin) => ProcessedImageRow(
                     item: item,
-                    onSave: isBusy || item.savedCopyPath != null
+                    onSave: isBusy || (!kIsWeb && item.savedCopyPath != null)
                         ? null
                         : () => runToolAction(() async {
                             final saved = await _save(index);
                             if (mounted) {
                               setState(
                                 () => _statusMessage = saved
-                                    ? 'Saved to ${_results[index].savedCopyPath}'
+                                    ? (kIsWeb
+                                          ? 'Download started.'
+                                          : 'Saved to ${_results[index].savedCopyPath}')
                                     : null,
                               );
                             }

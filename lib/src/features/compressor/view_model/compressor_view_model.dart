@@ -1,5 +1,6 @@
+import 'package:imageeditor/src/core/storage/public_file_saver.dart';
 import 'dart:async';
-import 'dart:io';
+import 'package:imageeditor/src/core/storage/processing_file.dart';
 
 import 'package:flutter/foundation.dart';
 import 'package:image_picker/image_picker.dart';
@@ -56,8 +57,10 @@ class CompressorViewModel extends ChangeNotifier {
     _notify();
     try {
       await action();
-    } catch (_) {
-      _statusMessage = failureMessage;
+    } catch (error) {
+      _statusMessage = kIsWeb && error is FileSystemException
+          ? error.message
+          : failureMessage;
     } finally {
       _isBusy = false;
       if (_disposed) await _compressorService.workspace.close();
@@ -71,8 +74,9 @@ class CompressorViewModel extends ChangeNotifier {
 
     final limitedPicked = picked.take(_maxSelectionCount);
     final nextItems = <BatchCompressionItem>[];
-    for (final image in limitedPicked) {
-      final file = File(image.path);
+    for (final file in await _compressorService.workspace.pickAll(
+      limitedPicked,
+    )) {
       nextItems.add(
         BatchCompressionItem(
           originalFile: file,
@@ -85,6 +89,7 @@ class CompressorViewModel extends ChangeNotifier {
     _items = nextItems;
     for (final item in previousItems) {
       await _compressorService.workspace.discard(item.compressedFilePath);
+      await _compressorService.workspace.discard(item.originalFile.path);
     }
     _statusMessage = picked.length > _maxSelectionCount
         ? 'Only the first 20 images were selected.'
@@ -96,6 +101,7 @@ class CompressorViewModel extends ChangeNotifier {
     final removed = _items[index];
     _items = List<BatchCompressionItem>.from(_items)..removeAt(index);
     unawaited(_compressorService.workspace.discard(removed.compressedFilePath));
+    unawaited(_compressorService.workspace.discard(removed.originalFile.path));
     _statusMessage = _items.isEmpty ? 'All selected images removed.' : null;
     _notify();
   }
@@ -194,10 +200,21 @@ class CompressorViewModel extends ChangeNotifier {
     final savedPath = await _compressorService.saveCompressedCopy(path);
     if (_disposed) return;
     _items[index] = item.copyWith(savedCopyPath: savedPath);
-    _statusMessage = 'Saved copy created successfully.';
+    _statusMessage = kIsWeb
+        ? 'Download started.'
+        : 'Saved copy created successfully.';
   }, failureMessage: 'Unable to save the image. Please try again.');
 
   Future<void> saveAllCompressedCopies() => _runAction(() async {
+    if (kIsWeb) {
+      PublicFileSaver.downloadAll([
+        for (final item in _items)
+          if (item.compressedFilePath case final path?)
+            (file: File(path), name: File(path).uri.pathSegments.last),
+      ]);
+      _statusMessage = 'Download started.';
+      return;
+    }
     var savedCount = 0;
     var failedCount = 0;
     for (var index = 0; index < _items.length; index++) {

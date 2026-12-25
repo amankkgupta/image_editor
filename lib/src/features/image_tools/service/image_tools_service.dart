@@ -1,8 +1,9 @@
-import 'dart:io';
+import 'package:imageeditor/src/core/storage/processing_file.dart';
 import 'dart:math' as math;
+import 'dart:typed_data';
 import 'dart:ui' show Color, Rect, Size;
 
-import 'package:flutter/foundation.dart' show compute;
+import 'package:flutter/foundation.dart' show compute, kIsWeb;
 import 'package:imageeditor/src/core/image/image_dimensions.dart';
 import 'package:imageeditor/src/core/storage/image_workspace.dart';
 import 'package:imageeditor/src/core/storage/public_file_saver.dart';
@@ -46,12 +47,14 @@ class ImageToolsService {
     final output = await workspace.allocate('merged', format.extension);
     var succeeded = false;
     try {
-      final result = await compute(renderMerge, (
-        inputs: [for (final file in sources) file.path],
-        output: output.path,
-        direction: direction,
-        format: format,
-      ));
+      final result = kIsWeb
+          ? await _mergeBrowser(sources, output, direction, format)
+          : await compute(renderMerge, (
+              inputs: [for (final file in sources) file.path],
+              output: output.path,
+              direction: direction,
+              format: format,
+            ));
       final item = ProcessedImageItem(
         originalFile: sources.first,
         sourceFiles: sources,
@@ -67,6 +70,37 @@ class ImageToolsService {
     } finally {
       if (!succeeded) await workspace.discard(output.path);
     }
+  }
+
+  Future<({PixelSize size, int sourceBytes})> _mergeBrowser(
+    List<File> sources,
+    File output,
+    MergeDirection direction,
+    OutputFormat format,
+  ) async {
+    final response = await workspace.worker.run([
+      'merge',
+      [
+        for (final file in sources)
+          [file.readAsBytesSync(), file.uri.pathSegments.last],
+      ],
+      direction.index,
+      format.index,
+    ]);
+    if (response.first case final int index) {
+      final issue = index < 0
+          ? ConversionInputIssue.encodingFailed
+          : ConversionInputIssue.values[index];
+      if (response.length > 1) {
+        throw MergeInputIssue(response[1] as String, issue);
+      }
+      throw issue;
+    }
+    output.writeAsBytesSync(response[1] as Uint8List);
+    return (
+      size: (width: response[3] as int, height: response[4] as int),
+      sourceBytes: response[2] as int,
+    );
   }
 
   Future<ProcessedImageItem?> convertImage({
@@ -91,11 +125,23 @@ class ImageToolsService {
       prefix: _conversionPrefix([imageFile]),
       extension: format.extension,
       label: format.label,
-      run: (output) => compute(convertRaster, (
-        input: imageFile.path,
-        output: output,
-        format: format,
-      )),
+      run: (output) async {
+        if (kIsWeb) {
+          final response = await _runBrowserConversion([
+            'convert',
+            imageFile.readAsBytesSync(),
+            imageFile.uri.pathSegments.last,
+            format.index,
+          ]);
+          File(output).writeAsBytesSync(response[1] as Uint8List);
+          return true;
+        }
+        return compute(convertRaster, (
+          input: imageFile.path,
+          output: output,
+          format: format,
+        ));
+      },
     );
   }
 
@@ -118,6 +164,24 @@ class ImageToolsService {
   Future<PreparedPdfPage> preparePdfPage(File source) async {
     final output = await workspace.allocate('pdf_page', 'jpg');
     try {
+      if (kIsWeb) {
+        final bytes = source.readAsBytesSync();
+        final response = await _runBrowserConversion([
+          'preparePdf',
+          bytes,
+          source.uri.pathSegments.last,
+        ]);
+        final encoded = response[1] as Uint8List;
+        output.writeAsBytesSync(encoded);
+        return (
+          source: source,
+          path: output.path,
+          width: response[2] as int,
+          height: response[3] as int,
+          length: encoded.length,
+          sourceLength: bytes.length,
+        );
+      }
       final info = await compute(preparePdfImage, (
         input: source.path,
         output: output.path,
@@ -145,12 +209,48 @@ class ImageToolsService {
       extension: 'pdf',
       label: OutputFormat.pdf.label,
       sourceSize: pages.fold<int>(0, (sum, page) => sum + page.sourceLength),
-      run: (output) => compute(writeImagePdf, (pages: pages, output: output)),
+      run: (output) async {
+        if (kIsWeb) {
+          final response = await _runBrowserConversion([
+            'pdf',
+            [
+              for (final page in pages)
+                [File(page.path).readAsBytesSync(), page.width, page.height],
+            ],
+          ]);
+          File(output).writeAsBytesSync(response[1] as Uint8List);
+          return true;
+        }
+        return compute(writeImagePdf, (pages: pages, output: output));
+      },
     );
   }
 
-  Future<EditSource> inspectForEditing(File imageFile) =>
-      compute(inspectEditSource, imageFile.path);
+  Future<List<Object?>> _runBrowserConversion(List<Object?> request) async {
+    final response = await workspace.worker.run(request);
+    if (response.first case final int issue) {
+      throw issue < 0
+          ? ConversionInputIssue.encodingFailed
+          : ConversionInputIssue.values[issue];
+    }
+    return response;
+  }
+
+  Future<EditSource> inspectForEditing(File imageFile) async {
+    if (!kIsWeb) return compute(inspectEditSource, imageFile.path);
+    final response = await _runBrowserConversion([
+      'inspectEdit',
+      imageFile.readAsBytesSync(),
+      imageFile.uri.pathSegments.last,
+    ]);
+    return (
+      size: Size(
+        (response[1] as num).toDouble(),
+        (response[2] as num).toDouble(),
+      ),
+      multipleFrames: response[3] as bool,
+    );
+  }
 
   Future<ProcessedImageItem?> resizeImage({
     required File imageFile,
@@ -278,6 +378,35 @@ class ImageToolsService {
     );
   }
 
+  Future<RasterResult> _renderEditBrowser(
+    File source,
+    File output,
+    RasterEdit edit,
+    EditOrientation orientation, {
+    required bool circular,
+    required bool jpeg,
+    required int backgroundArgb,
+  }) async {
+    final response = await _runBrowserConversion([
+      'edit',
+      source.readAsBytesSync(),
+      source.uri.pathSegments.last,
+      encodeRasterEdit(edit),
+      orientation.quarterTurns,
+      orientation.flipHorizontal,
+      orientation.flipVertical,
+      circular,
+      jpeg,
+      backgroundArgb,
+    ]);
+    output.writeAsBytesSync(response[1] as Uint8List);
+    return (
+      format: OutputFormat.values[response[2] as int],
+      size: (width: response[3] as int, height: response[4] as int),
+      sourceBytes: response[5] as int,
+    );
+  }
+
   Future<ProcessedImageItem> _processEdit(
     File source,
     RasterEdit edit, {
@@ -292,15 +421,25 @@ class ImageToolsService {
     String? fileName;
     var succeeded = false;
     try {
-      final result = await compute(renderRasterEdit, (
-        input: source.path,
-        output: pending.path,
-        edit: edit,
-        orientation: orientation,
-        circular: circular,
-        jpeg: jpeg,
-        backgroundArgb: background.toARGB32(),
-      ));
+      final result = kIsWeb
+          ? await _renderEditBrowser(
+              source,
+              pending,
+              edit,
+              orientation,
+              circular: circular,
+              jpeg: jpeg,
+              backgroundArgb: background.toARGB32(),
+            )
+          : await compute(renderRasterEdit, (
+              input: source.path,
+              output: pending.path,
+              edit: edit,
+              orientation: orientation,
+              circular: circular,
+              jpeg: jpeg,
+              backgroundArgb: background.toARGB32(),
+            ));
       final resize = edit is ResizeEdit;
       final stem = _editFileStem(originalName ?? source.uri.pathSegments.last);
       final suffix = switch (edit) {

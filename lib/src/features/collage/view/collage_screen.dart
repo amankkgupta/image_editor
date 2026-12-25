@@ -1,5 +1,6 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'dart:async';
-import 'dart:io';
+import 'package:imageeditor/src/core/storage/processing_file.dart';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -39,9 +40,8 @@ class _CollageScreenState extends State<CollageScreen>
       return;
     }
     setState(() => _inputIssue = null);
-    final photos = [
-      for (final photo in picked.take(maxCollagePhotos)) File(photo.path),
-    ];
+    final photos = await workspace.pickAll(picked.take(maxCollagePhotos));
+    final previous = _photos;
     try {
       final thumbnails = await _service.buildThumbnails(photos);
       if (!mounted) return;
@@ -49,10 +49,16 @@ class _CollageScreenState extends State<CollageScreen>
         _photos = photos;
         _thumbnails = thumbnails;
       });
+      for (final file in previous) {
+        await workspace.discard(file.path);
+      }
       if (picked.length > maxCollagePhotos) {
         showToolMessage('Selected the first $maxCollagePhotos photos.');
       }
     } on CollageInputIssue catch (issue) {
+      for (final file in photos) {
+        await workspace.discard(file.path);
+      }
       if (mounted) setState(() => _inputIssue = issue.message);
     }
   }, failureMessage: 'Unable to load the photos. Please try again.');
@@ -249,7 +255,7 @@ class _CollageScreenState extends State<CollageScreen>
             previewFit: BoxFit.contain,
             previewHeight: 360,
             savedCopyPath: result.savedCopyPath,
-            onSave: isBusy || result.savedCopyPath != null
+            onSave: isBusy || (!kIsWeb && result.savedCopyPath != null)
                 ? null
                 : () => _save(result),
             onShare: isBusy

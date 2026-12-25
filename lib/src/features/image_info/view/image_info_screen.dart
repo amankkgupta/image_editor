@@ -1,4 +1,4 @@
-import 'dart:io';
+import 'package:imageeditor/src/core/storage/processing_file.dart';
 
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
@@ -25,11 +25,12 @@ class _ImageInfoScreenState extends State<ImageInfoScreen>
   Future<void> _pick() => runToolAction(() async {
     final picked = await _picker.pickImage(source: ImageSource.gallery);
     if (!mounted || picked == null) return;
-    final source = File(picked.path);
+    final source = await workspace.picked(picked);
     final ImageDetails details;
     try {
-      details = await inspectImage(source.path);
+      details = await inspectImage(source.path, workspace: workspace);
     } on ConversionInputIssue catch (issue) {
+      await workspace.discard(source.path);
       showToolMessage(issue.message);
       return;
     }

@@ -1,4 +1,6 @@
-import 'dart:io';
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:imageeditor/src/core/storage/file_preview.dart';
+import 'package:imageeditor/src/core/storage/processing_file.dart';
 
 import 'package:flutter/material.dart';
 import 'package:imageeditor/src/features/image_tools/model/processed_image_item.dart';
@@ -45,7 +47,7 @@ class ImageFilePreview extends StatelessWidget {
 
         return Image(
           image: ResizeImage(
-            FileImage(file),
+            filePreview(file),
             width: decodeSize(width, constraints.maxWidth),
             height: decodeSize(height, constraints.maxHeight),
             policy: ResizeImagePolicy.fit,
@@ -226,7 +228,7 @@ class ImageResultCard extends StatelessWidget {
                 child: FilledButton.icon(
                   onPressed: onSave,
                   icon: const Icon(Icons.download_outlined, size: 18),
-                  label: const Text('Save'),
+                  label: const Text(kIsWeb ? 'Download' : 'Save'),
                   style: FilledButton.styleFrom(
                     padding: const EdgeInsets.symmetric(
                       horizontal: 8,
@@ -236,21 +238,23 @@ class ImageResultCard extends StatelessWidget {
                   ),
                 ),
               ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: OutlinedButton.icon(
-                  onPressed: onShare,
-                  icon: const Icon(Icons.share_outlined, size: 18),
-                  label: const Text('Share'),
-                  style: OutlinedButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 12,
+              if (!kIsWeb) ...[
+                const SizedBox(width: 8),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: onShare,
+                    icon: const Icon(Icons.share_outlined, size: 18),
+                    label: const Text('Share'),
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 12,
+                      ),
+                      minimumSize: const Size(double.infinity, 44),
                     ),
-                    minimumSize: const Size(double.infinity, 44),
                   ),
                 ),
-              ),
+              ],
             ],
           ),
           if (savedCopyPath != null) ...[
@@ -258,7 +262,7 @@ class ImageResultCard extends StatelessWidget {
             Semantics(
               liveRegion: true,
               child: Text(
-                'Saved to: ${savedCopyPath!}',
+                kIsWeb ? 'Download started' : 'Saved to: ${savedCopyPath!}',
                 style: const TextStyle(
                   color: Color(0xFF0F766E),
                   fontWeight: FontWeight.w600,

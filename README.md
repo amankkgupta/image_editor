@@ -15,3 +15,10 @@ A few resources to get you started if this is your first Flutter project:
 For help getting started with Flutter development, view the
 [online documentation](https://docs.flutter.dev/), which offers tutorials,
 samples, guidance on mobile development, and a full API reference.
+
+## Build the website
+
+Run `./scripts/build_site.sh` from the repository root. Serve `build/site/` as
+the static site root. The landing page is at `/` and the Flutter editor is at
+`/app/`. Use `python3 -m http.server 8000 --directory build/site` to preview
+both routes locally.

@@ -1,4 +1,4 @@
-import 'dart:io';
+import 'package:imageeditor/src/core/storage/processing_file.dart';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
@@ -294,3 +294,23 @@ CompressionQuality compareCompressionQuality(
     meanRgbError: rgbError / reference.length,
   );
 }
+
+List<Object?> encodeCompressionPreview(CompressionPreview preview) => [
+  preview.dimensions.$1,
+  preview.dimensions.$2,
+  preview.width,
+  preview.height,
+  preview.rgb,
+  preview.hasAlpha,
+  preview.hasMirroredOrientation,
+];
+
+CompressionPreview decodeCompressionPreview(List<Object?> data) =>
+    CompressionPreview(
+      dimensions: (data[0] as int, data[1] as int),
+      width: data[2] as int,
+      height: data[3] as int,
+      rgb: data[4] as Uint8List,
+      hasAlpha: data[5] as bool,
+      hasMirroredOrientation: data[6] as bool,
+    );

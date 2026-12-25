@@ -1,0 +1,36 @@
+<?xml version='1.0' encoding='utf-8'?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url>
+    <loc>https://imageutil.devhoppers.com/</loc>
+  </url>
+  <url>
+    <loc>https://imageutil.devhoppers.com/compress-images/</loc>
+  </url>
+  <url>
+    <loc>https://imageutil.devhoppers.com/resize-images/</loc>
+  </url>
+  <url>
+    <loc>https://imageutil.devhoppers.com/image-to-pdf/</loc>
+  </url>
+  <url>
+    <loc>https://imageutil.devhoppers.com/convert-images/</loc>
+  </url>
+  <url>
+    <loc>https://imageutil.devhoppers.com/crop-images/</loc>
+  </url>
+  <url>
+    <loc>https://imageutil.devhoppers.com/merge-images/</loc>
+  </url>
+  <url>
+    <loc>https://imageutil.devhoppers.com/photo-collage/</loc>
+  </url>
+  <url>
+    <loc>https://imageutil.devhoppers.com/round-image-corners/</loc>
+  </url>
+  <url>
+    <loc>https://imageutil.devhoppers.com/passport-photo/</loc>
+  </url>
+  <url>
+    <loc>https://imageutil.devhoppers.com/image-metadata/</loc>
+  </url>
+</urlset>

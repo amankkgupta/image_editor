@@ -1,4 +1,4 @@
-import 'dart:io';
+import 'package:imageeditor/src/core/storage/processing_file.dart';
 
 class ProcessedImageItem {
   const ProcessedImageItem({

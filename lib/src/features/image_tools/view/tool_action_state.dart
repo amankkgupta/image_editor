@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:imageeditor/src/core/storage/processing_file.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -30,8 +32,14 @@ mixin ToolActionState<T extends StatefulWidget> on State<T> {
     setState(() => _isBusy = true);
     try {
       await action();
-    } catch (_) {
-      if (mounted) showToolMessage(failureMessage);
+    } catch (error) {
+      if (mounted) {
+        showToolMessage(
+          kIsWeb && error is FileSystemException
+              ? error.message
+              : failureMessage,
+        );
+      }
     } finally {
       if (_disposed) {
         // An export or worker may still be using the session when the route pops.

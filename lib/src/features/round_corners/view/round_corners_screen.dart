@@ -1,5 +1,6 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'dart:async';
-import 'dart:io';
+import 'package:imageeditor/src/core/storage/processing_file.dart';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -34,16 +35,17 @@ class _RoundCornersScreenState extends State<RoundCornersScreen>
   Future<void> _pickImage() => runToolAction(() async {
     final picked = await _picker.pickImage(source: ImageSource.gallery);
     if (!mounted || picked == null) return;
-    final file = File(picked.path);
+    final file = await workspace.picked(picked);
     final EditSource source;
     try {
       source = await _service.inspectForEditing(file);
     } on ConversionInputIssue catch (issue) {
+      await workspace.discard(file.path);
       if (mounted) setState(() => _statusMessage = issue.message);
       return;
     }
     if (!mounted) return;
-    final staged = await _service.stagePickedImage(file);
+    final staged = kIsWeb ? file : await _service.stagePickedImage(file);
     if (!mounted) return;
     if (staged == null) {
       setState(() => _statusMessage = 'Unable to load that image.');
@@ -83,7 +85,7 @@ class _RoundCornersScreenState extends State<RoundCornersScreen>
 
   Future<void> _saveOne() => runToolAction(() async {
     final result = _result;
-    if (result == null || result.savedCopyPath != null) return;
+    if (result == null || (!kIsWeb && result.savedCopyPath != null)) return;
     final path = await _service.saveProcessedCopy(
       result.processedFilePath,
       fileName: result.fileName,
@@ -210,7 +212,9 @@ class _RoundCornersScreenState extends State<RoundCornersScreen>
           item: result,
           previewFit: BoxFit.contain,
           showTransparency: true,
-          onSave: isBusy || result.savedCopyPath != null ? null : _saveOne,
+          onSave: isBusy || (!kIsWeb && result.savedCopyPath != null)
+              ? null
+              : _saveOne,
           onShare: isBusy
               ? null
               : () => runToolAction(

@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://imageutil.devhoppers.com/sitemap.xml

@@ -1,4 +1,5 @@
-import 'dart:io';
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:imageeditor/src/core/storage/processing_file.dart';
 
 import 'package:flutter/material.dart';
 import 'package:imageeditor/src/app.dart';
@@ -277,27 +278,29 @@ class _ResultStep extends StatelessWidget {
                             ? null
                             : viewModel.saveAllCompressedCopies,
                         icon: const Icon(Icons.download_outlined, size: 18),
-                        label: const Text('Save all'),
+                        label: const Text(kIsWeb ? 'Download all' : 'Save all'),
                         style: FilledButton.styleFrom(
                           padding: const EdgeInsets.symmetric(vertical: 10),
                           visualDensity: VisualDensity.compact,
                         ),
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: viewModel.isBusy
-                            ? null
-                            : viewModel.shareAllCompressedImages,
-                        icon: const Icon(Icons.share_outlined, size: 18),
-                        label: const Text('Share all'),
-                        style: OutlinedButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(vertical: 10),
-                          visualDensity: VisualDensity.compact,
+                    if (!kIsWeb) ...[
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: viewModel.isBusy
+                              ? null
+                              : viewModel.shareAllCompressedImages,
+                          icon: const Icon(Icons.share_outlined, size: 18),
+                          label: const Text('Share all'),
+                          style: OutlinedButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(vertical: 10),
+                            visualDensity: VisualDensity.compact,
+                          ),
                         ),
                       ),
-                    ),
+                    ],
                   ],
                 ),
               ],

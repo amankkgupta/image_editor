@@ -1,6 +1,6 @@
-import 'dart:io';
+import 'package:imageeditor/src/core/storage/processing_file.dart';
 import 'dart:math' as math;
-import 'dart:ui';
+import 'package:imageeditor/src/core/image/geometry.dart';
 
 import 'package:image/image.dart' as img;
 import 'package:imageeditor/src/core/image/image_dimensions.dart';
@@ -376,3 +376,60 @@ img.Image _applyCircle(img.Image source) {
   }
   return output;
 }
+
+List<Object?> encodeRasterEdit(RasterEdit edit) => switch (edit) {
+  ResizeEdit(:final width, :final height, :final mode) => [
+    'resize',
+    width,
+    height,
+    mode.index,
+  ],
+  CropEdit(:final bounds, :final aspectRatio) => [
+    'crop',
+    aspectRatio,
+    if (bounds != null) ...[bounds.x, bounds.y, bounds.width, bounds.height],
+  ],
+  PassportPhotoEdit(:final bounds) => [
+    'passport',
+    bounds.left,
+    bounds.top,
+    bounds.right,
+    bounds.bottom,
+  ],
+  RoundedCornersEdit(:final radiusFraction) => ['round', radiusFraction],
+  PadEdit(:final aspectRatio, :final backgroundArgb) => [
+    'pad',
+    aspectRatio,
+    backgroundArgb,
+  ],
+};
+
+RasterEdit decodeRasterEdit(List<Object?> edit) => switch (edit[0]) {
+  'resize' => ResizeEdit(
+    edit[1] as int?,
+    edit[2] as int?,
+    ResizeMode.values[edit[3] as int],
+  ),
+  'crop' => CropEdit(
+    aspectRatio: (edit[1] as num?)?.toDouble(),
+    bounds: edit.length == 2
+        ? null
+        : (
+            x: edit[2] as int,
+            y: edit[3] as int,
+            width: edit[4] as int,
+            height: edit[5] as int,
+          ),
+  ),
+  'passport' => PassportPhotoEdit(
+    Rect.fromLTRB(
+      (edit[1] as num).toDouble(),
+      (edit[2] as num).toDouble(),
+      (edit[3] as num).toDouble(),
+      (edit[4] as num).toDouble(),
+    ),
+  ),
+  'round' => RoundedCornersEdit((edit[1] as num).toDouble()),
+  'pad' => PadEdit((edit[1] as num).toDouble(), edit[2] as int),
+  _ => throw ArgumentError('Unknown image edit'),
+};

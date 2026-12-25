@@ -1,5 +1,5 @@
 import 'dart:math' as math;
-import 'dart:ui';
+import 'package:imageeditor/src/core/image/geometry.dart';
 
 import 'package:imageeditor/src/core/image/image_dimensions.dart';
 

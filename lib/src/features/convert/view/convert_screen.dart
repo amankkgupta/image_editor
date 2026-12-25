@@ -1,5 +1,7 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:imageeditor/src/core/storage/public_file_saver.dart';
 import 'dart:async';
-import 'dart:io';
+import 'package:imageeditor/src/core/storage/processing_file.dart';
 
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
@@ -53,23 +55,29 @@ class _ConvertScreenState extends State<ConvertScreen>
   Future<void> _pickImages() => runToolAction(() async {
     final images = await _picker.pickMultiImage(limit: _maxSelectionCount);
     if (!mounted || images.isEmpty) return;
+    final files = await workspace.pickAll(images.take(_maxSelectionCount));
+    if (!mounted) return;
+    final previous = List<File>.of(_selectedImages);
     setState(() {
       _selectedImages
         ..clear()
-        ..addAll(
-          images.take(_maxSelectionCount).map((image) => File(image.path)),
-        );
+        ..addAll(files);
       _issues.clear();
       _statusMessage = images.length > _maxSelectionCount
           ? 'Only the first $_maxSelectionCount images were selected.'
           : null;
     });
+    for (final file in previous) {
+      await workspace.discard(file.path);
+    }
   }, failureMessage: 'Unable to select images. Please try again.');
 
   void _removeSelectedImage(int index) {
     if (isBusy) return;
     setState(() {
-      _issues.remove(_selectedImages.removeAt(index));
+      final removed = _selectedImages.removeAt(index);
+      _issues.remove(removed);
+      unawaited(workspace.discard(removed.path));
       _statusMessage = null;
     });
   }
@@ -202,12 +210,12 @@ class _ConvertScreenState extends State<ConvertScreen>
 
   Future<void> _saveOne(int index) => runToolAction(() async {
     final item = _results[index];
-    if (item.savedCopyPath != null) return;
+    if (!kIsWeb && item.savedCopyPath != null) return;
     final path = await _saveResult(item);
     if (!mounted) return;
     setState(() {
       _results[index] = item.copyWith(savedCopyPath: path);
-      _statusMessage = 'Saved to $path';
+      _statusMessage = kIsWeb ? 'Download started.' : 'Saved to $path';
     });
   }, failureMessage: 'Unable to save the converted file. Please try again.');
 
@@ -218,6 +226,17 @@ class _ConvertScreenState extends State<ConvertScreen>
       );
 
   Future<void> _saveAll() => runToolAction(() async {
+    if (kIsWeb) {
+      PublicFileSaver.downloadAll([
+        for (final item in _results)
+          (
+            file: File(item.processedFilePath),
+            name: item.fileName ?? _fileName(File(item.processedFilePath)),
+          ),
+      ]);
+      setState(() => _statusMessage = 'Download started.');
+      return;
+    }
     var saved = 0;
     var failed = 0;
     for (var index = 0; index < _results.length; index++) {
@@ -321,21 +340,25 @@ class _ConvertScreenState extends State<ConvertScreen>
         children: [
           Expanded(
             child: FilledButton.icon(
-              onPressed: isBusy || !_hasUnsavedResults ? null : _saveAll,
+              onPressed: isBusy || (!kIsWeb && !_hasUnsavedResults)
+                  ? null
+                  : _saveAll,
               icon: const Icon(Icons.download_outlined),
-              label: const Text('Save all'),
+              label: const Text(kIsWeb ? 'Download all' : 'Save all'),
             ),
           ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Builder(
-              builder: (context) => OutlinedButton.icon(
-                onPressed: isBusy ? null : () => _share(_results, context),
-                icon: const Icon(Icons.share_outlined),
-                label: const Text('Share all'),
+          if (!kIsWeb) ...[
+            const SizedBox(width: 8),
+            Expanded(
+              child: Builder(
+                builder: (context) => OutlinedButton.icon(
+                  onPressed: isBusy ? null : () => _share(_results, context),
+                  icon: const Icon(Icons.share_outlined),
+                  label: const Text('Share all'),
+                ),
               ),
             ),
-          ),
+          ],
         ],
       ),
     );
@@ -369,7 +392,7 @@ class _ConvertScreenState extends State<ConvertScreen>
         builder: (context) => ProcessedImageRow(
           item: item,
           fileName: _fileName(File(item.processedFilePath)),
-          onSave: isBusy || item.savedCopyPath != null
+          onSave: isBusy || (!kIsWeb && item.savedCopyPath != null)
               ? null
               : () => _saveOne(index),
           onShare: isBusy ? null : () => _share([item], context),
