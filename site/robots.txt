@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://imageutil.devhoppers.com/sitemap.xml
+Sitemap: https://imageutils.devhoppers.com/sitemap.xml
