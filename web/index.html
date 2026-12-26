@@ -18,6 +18,7 @@
 
   <meta charset="UTF-8">
   <meta content="IE=Edge" http-equiv="X-UA-Compatible">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="Edit, compress, and convert images with ImageUtil.">
 
   <!-- iOS meta tags & icons -->
@@ -31,16 +32,90 @@
 
   <title>ImageUtil</title>
   <link rel="manifest" href="manifest.json">
+  <style>
+    #tool-loading {
+      position: fixed;
+      inset: 0;
+      z-index: 10;
+      display: grid;
+      place-content: center;
+      justify-items: center;
+      gap: 16px;
+      padding: 24px;
+      background: #eaf5f7;
+      color: #0f172a;
+      font: 600 1rem/1.4 system-ui, sans-serif;
+      text-align: center;
+    }
+
+    #tool-loading img { border-radius: 12px; }
+    #tool-loading p { margin: 0; }
+
+    #tool-spinner {
+      width: 24px;
+      height: 24px;
+      border: 3px solid #bcdce3;
+      border-top-color: #0e7490;
+      border-radius: 50%;
+      animation: tool-spin .8s linear infinite;
+    }
+
+    #tool-retry {
+      padding: 8px 16px;
+      border: 1px solid #0e7490;
+      border-radius: 8px;
+      background: #fff;
+      color: #0f172a;
+      font: inherit;
+      cursor: pointer;
+    }
+
+    @keyframes tool-spin { to { transform: rotate(360deg); } }
+
+    @media (prefers-reduced-motion: reduce) {
+      #tool-spinner { animation: none; }
+    }
+  </style>
+  <noscript>
+    <style>
+      #tool-spinner, #tool-loading-message { display: none; }
+    </style>
+  </noscript>
 </head>
 <body>
-  <!--
-    You can customize the "flutter_bootstrap.js" script.
-    This is useful to provide a custom configuration to the Flutter loader
-    or to give the user feedback during the initialization process.
+  <div id="tool-loading">
+    <img src="favicon.png" width="48" height="48" alt="">
+    <div id="tool-spinner" aria-hidden="true"></div>
+    <p id="tool-loading-message" role="status">Loading the tool…</p>
+    <button id="tool-retry" type="button" hidden>Reload</button>
+    <noscript>Enable JavaScript to open ImageUtil.</noscript>
+  </div>
+  <script>
+    (() => {
+      const loading = document.getElementById('tool-loading');
+      const message = document.getElementById('tool-loading-message');
+      const retry = document.getElementById('tool-retry');
+      const slowLoad = window.setTimeout(() => {
+        message.textContent = 'The tool is taking longer than usual to load.';
+        retry.hidden = false;
+      }, 15000);
 
-    For more details:
-    * https://docs.flutter.dev/platform-integration/web/initialization
-  -->
-  <script src="flutter_bootstrap.js" async></script>
+      window.addEventListener('flutter-first-frame', () => {
+        window.clearTimeout(slowLoad);
+        loading.remove();
+      }, { once: true });
+      retry.addEventListener('click', () => window.location.reload());
+
+      const bootstrap = document.createElement('script');
+      bootstrap.src = 'flutter_bootstrap.js';
+      bootstrap.addEventListener('error', () => {
+        window.clearTimeout(slowLoad);
+        document.getElementById('tool-spinner').hidden = true;
+        message.textContent = 'The tool couldn’t load. Try reloading the page.';
+        retry.hidden = false;
+      });
+      document.body.append(bootstrap);
+    })();
+  </script>
 </body>
 </html>
