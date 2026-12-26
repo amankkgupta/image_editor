@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:imageeditor/src/features/collage/view/collage_screen.dart';
 import 'package:imageeditor/src/features/compressor/view/compressor_screen.dart';
@@ -26,7 +28,9 @@ class AppRoutes {
 }
 
 class ImageCompressorApp extends StatelessWidget {
-  const ImageCompressorApp({super.key});
+  const ImageCompressorApp({super.key, this.navigatorObservers = const []});
+
+  final List<NavigatorObserver> navigatorObservers;
 
   @override
   Widget build(BuildContext context) {
@@ -38,6 +42,7 @@ class ImageCompressorApp extends StatelessWidget {
       debugShowCheckedModeBanner: false,
       title: 'ImageUtil',
       initialRoute: AppRoutes.home,
+      navigatorObservers: navigatorObservers,
       onGenerateRoute: (settings) {
         switch (settings.name) {
           case AppRoutes.home:
@@ -162,6 +167,28 @@ class ImageCompressorApp extends StatelessWidget {
         ),
       ),
     );
+  }
+}
+
+class LandingPageBackObserver extends NavigatorObserver {
+  LandingPageBackObserver(this._returnToLandingPage);
+
+  final VoidCallback _returnToLandingPage;
+  Route<dynamic>? _entryTool;
+
+  @override
+  void didChangeTop(Route<dynamic> topRoute, Route<dynamic>? previousTopRoute) {
+    if (previousTopRoute == null && !topRoute.isFirst) {
+      _entryTool = topRoute;
+    }
+  }
+
+  @override
+  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    if (route != _entryTool) return;
+    _entryTool = null;
+    // Wait for Flutter to finish reporting the route change to the browser.
+    scheduleMicrotask(_returnToLandingPage);
   }
 }
 

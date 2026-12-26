@@ -10,6 +10,56 @@ import 'package:imageeditor/src/features/image_tools/view/tool_result_widgets.da
 import 'package:imageeditor/src/features/image_tools/view/tool_selection_widgets.dart';
 
 void main() {
+  testWidgets('Back from a landing-page tool returns to the website', (
+    tester,
+  ) async {
+    final dispatcher = tester.binding.platformDispatcher;
+    dispatcher.defaultRouteNameTestValue = AppRoutes.imageToPdf;
+    addTearDown(dispatcher.clearDefaultRouteNameTestValue);
+    var returnsToWebsite = 0;
+    await tester.pumpWidget(
+      ImageCompressorApp(
+        navigatorObservers: [LandingPageBackObserver(() => returnsToWebsite++)],
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Image to PDF'), findsOneWidget);
+
+    final navigator = Navigator.of(tester.element(find.text('Image to PDF')));
+    navigator.push<void>(
+      MaterialPageRoute(
+        builder: (_) => const Scaffold(body: Text('Tool preview')),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(returnsToWebsite, 0);
+    expect(find.text('Image to PDF'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Back'));
+    await tester.pumpAndSettle();
+    expect(returnsToWebsite, 1);
+  });
+
+  testWidgets('Back from the Flutter tool menu keeps navigation in Flutter', (
+    tester,
+  ) async {
+    var returnsToWebsite = 0;
+    await tester.pumpWidget(
+      ImageCompressorApp(
+        navigatorObservers: [LandingPageBackObserver(() => returnsToWebsite++)],
+      ),
+    );
+    await tester.tap(find.text('Compress'));
+    await tester.pumpAndSettle();
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+
+    expect(find.text('Image Utils'), findsOneWidget);
+    expect(returnsToWebsite, 0);
+  });
+
   testWidgets('Home screen opens the compressor', (tester) async {
     await tester.pumpWidget(const ImageCompressorApp());
     expect(find.text('Image Utils'), findsOneWidget);
