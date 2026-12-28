@@ -11,7 +11,7 @@ class HomeScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Image Utils'),
+        title: const Text(ImageCompressorApp.appName),
         actions: const [AppBarMenuButton()],
       ),
       drawer: Drawer(

@@ -30,6 +30,8 @@ class AppRoutes {
 class ImageCompressorApp extends StatelessWidget {
   const ImageCompressorApp({super.key, this.navigatorObservers = const []});
 
+  static const appName = 'ImageUtils';
+
   final List<NavigatorObserver> navigatorObservers;
 
   @override
@@ -40,7 +42,7 @@ class ImageCompressorApp extends StatelessWidget {
 
     return MaterialApp(
       debugShowCheckedModeBanner: false,
-      title: 'ImageUtil',
+      title: appName,
       initialRoute: AppRoutes.home,
       navigatorObservers: navigatorObservers,
       onGenerateRoute: (settings) {

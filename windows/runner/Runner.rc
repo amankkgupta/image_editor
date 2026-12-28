@@ -90,12 +90,12 @@ BEGIN
         BLOCK "040904e4"
         BEGIN
             VALUE "CompanyName", "com.apps.quickimageeditor" "\0"
-            VALUE "FileDescription", "imageeditor" "\0"
+            VALUE "FileDescription", "ImageUtils" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
             VALUE "InternalName", "imageeditor" "\0"
             VALUE "LegalCopyright", "Copyright (C) 2026 com.apps.quickimageeditor. All rights reserved." "\0"
             VALUE "OriginalFilename", "imageeditor.exe" "\0"
-            VALUE "ProductName", "imageeditor" "\0"
+            VALUE "ProductName", "ImageUtils" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END

@@ -282,7 +282,7 @@ void main() {
     expect(find.text('Merged Image'), findsNothing);
     await tester.runAsync(() => tester.tap(find.byTooltip('Back')));
     await tester.pumpAndSettle();
-    expect(find.text('Image Utils'), findsOneWidget);
+    expect(find.text('ImageUtils'), findsOneWidget);
     expect(tester.widget<Scaffold>(find.byType(Scaffold)).drawer, isNotNull);
     expect(
       tester.state<ScaffoldState>(find.byType(Scaffold)).isDrawerOpen,

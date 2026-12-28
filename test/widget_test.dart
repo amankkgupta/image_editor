@@ -56,13 +56,13 @@ void main() {
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
 
-    expect(find.text('Image Utils'), findsOneWidget);
+    expect(find.text('ImageUtils'), findsOneWidget);
     expect(returnsToWebsite, 0);
   });
 
   testWidgets('Home screen opens the compressor', (tester) async {
     await tester.pumpWidget(const ImageCompressorApp());
-    expect(find.text('Image Utils'), findsOneWidget);
+    expect(find.text('ImageUtils'), findsOneWidget);
     await tester.tap(find.text('Compress'));
     await tester.pumpAndSettle();
     expect(find.widgetWithText(FilledButton, 'Choose images'), findsOneWidget);
