@@ -18,9 +18,9 @@ samples, guidance on mobile development, and a full API reference.
 
 ## Build the website
 
-Run `./scripts/build_site.sh` from the repository root. Serve `build/site/` as
+Run `./scripts/build_site.sh` from the repository root. Serve `dist/` as
 the static site root. The landing page is at `/` and the Flutter editor is at
-`/app/`. Use `python3 -m http.server 8000 --directory build/site` to preview
+`/app/`. Use `python3 -m http.server 8000 --directory dist` to preview
 both routes locally.
 
 ### Cloudflare HTTPS redirect
