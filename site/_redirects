@@ -1,0 +1,24 @@
+# Canonical directory URLs for the static landing pages and browser editor.
+/index.html / 301
+/app /app/ 301
+/app/index.html /app/ 301
+/compress-images /compress-images/ 301
+/compress-images/index.html /compress-images/ 301
+/convert-images /convert-images/ 301
+/convert-images/index.html /convert-images/ 301
+/crop-images /crop-images/ 301
+/crop-images/index.html /crop-images/ 301
+/image-metadata /image-metadata/ 301
+/image-metadata/index.html /image-metadata/ 301
+/image-to-pdf /image-to-pdf/ 301
+/image-to-pdf/index.html /image-to-pdf/ 301
+/merge-images /merge-images/ 301
+/merge-images/index.html /merge-images/ 301
+/passport-photo /passport-photo/ 301
+/passport-photo/index.html /passport-photo/ 301
+/photo-collage /photo-collage/ 301
+/photo-collage/index.html /photo-collage/ 301
+/resize-images /resize-images/ 301
+/resize-images/index.html /resize-images/ 301
+/round-image-corners /round-image-corners/ 301
+/round-image-corners/index.html /round-image-corners/ 301
