@@ -105,7 +105,7 @@ void main() {
         );
         final raster = img.decodeImage(card.file.readAsBytesSync())!;
         expect((raster.width, raster.height), (expected, expected));
-        expect(card.fileName, 'photo_cropped.jpg');
+        expect(card.fileName, 'photo_cropped.png');
         await closeTool(tester);
       },
     );
@@ -184,7 +184,7 @@ void main() {
     await closeTool(tester);
   });
 
-  testWidgets('Passport Size locks the editor and saves and shares the JPG', (
+  testWidgets('Passport Size locks the editor and saves and shares the PNG', (
     tester,
   ) async {
     setViewport(tester, const Size(390, 700));
@@ -194,13 +194,13 @@ void main() {
     expect(find.byTooltip('Rotate right'), findsNothing);
     expect(find.text('Pad to aspect ratio'), findsNothing);
     expect(find.text('Output format'), findsNothing);
-    expect(find.text('630 × 810 px · JPG'), findsOneWidget);
+    expect(find.text('630 × 810 px · PNG'), findsOneWidget);
 
     await tap(tester, 'Generate');
     await waitFor(tester, 'Passport Image');
     final card = tester.widget<ImageResultCard>(find.byType(ImageResultCard));
-    expect(card.fileName, 'portrait_passport.jpg');
-    final output = img.decodeJpg(card.file.readAsBytesSync())!;
+    expect(card.fileName, 'portrait_passport.png');
+    final output = img.decodePng(card.file.readAsBytesSync())!;
     expect((output.width, output.height), (630, 810));
 
     String? savedName;
@@ -309,8 +309,8 @@ void main() {
     await waitFor(tester, 'Resized Images');
     expect(find.text('broken.heic'), findsOneWidget);
     expect(find.textContaining('HEIC/HEIF is unsupported'), findsOneWidget);
-    expect(find.text('wide_60x40.jpg'), findsOneWidget);
-    expect(find.text('tall_40x60.jpg'), findsOneWidget);
+    expect(find.text('wide_60x40.png'), findsOneWidget);
+    expect(find.text('tall_40x60.png'), findsOneWidget);
 
     await tester.runAsync(() => tester.tap(find.text('Save').first));
     await waitFor(tester, 'Saved to Photos');
@@ -318,11 +318,11 @@ void main() {
     await waitFor(tester, 'Saved 0 images. 1 failed. Try saving again.');
     await tap(tester, 'Save all');
     await waitFor(tester, 'All saved');
-    expect(saveNames, ['wide_60x40.jpg', 'tall_40x60.jpg', 'tall_40x60.jpg']);
+    expect(saveNames, ['wide_60x40.png', 'tall_40x60.png', 'tall_40x60.png']);
 
     await tap(tester, 'Share all');
     await tester.pumpAndSettle();
-    expect(shareNames, ['wide_60x40.jpg', 'tall_40x60.jpg']);
+    expect(shareNames, ['wide_60x40.png', 'tall_40x60.png']);
     await closeTool(tester);
   });
 }

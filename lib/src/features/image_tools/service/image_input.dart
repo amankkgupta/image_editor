@@ -12,7 +12,8 @@ enum ConversionInputIssue implements Exception {
   editInputTooLarge('Image exceeds the 64 MB or 25 megapixel editing limit.'),
   invalidCrop('Adjust the crop so it fits inside the image.'),
   invalidDimensions('The result must fit within 10,000 px and 25 megapixels.'),
-  animationTooLarge('Animation has too many frames or pixels.');
+  animationTooLarge('Animation has too many frames or pixels.'),
+  sourceFormatNotEncodable('This image format cannot be saved by this tool.');
 
   const ConversionInputIssue(this.message);
 

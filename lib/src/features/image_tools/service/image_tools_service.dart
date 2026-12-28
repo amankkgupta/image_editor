@@ -13,6 +13,7 @@ import 'package:imageeditor/src/features/image_tools/model/output_format.dart';
 import 'package:imageeditor/src/features/image_tools/model/processed_image_item.dart';
 import 'package:imageeditor/src/features/image_tools/service/conversion_processing.dart';
 import 'package:imageeditor/src/features/image_tools/service/raster_editing.dart';
+import 'package:imageeditor/src/features/image_tools/service/raster_format.dart';
 import 'package:imageeditor/src/features/merge/model/merge_direction.dart';
 import 'package:imageeditor/src/features/merge/service/merge_processing.dart';
 
@@ -31,7 +32,6 @@ class ImageToolsService {
   Future<ProcessedImageItem> mergeImages({
     required List<File> imageFiles,
     required MergeDirection direction,
-    required OutputFormat format,
   }) async {
     final sources = List<File>.unmodifiable(imageFiles);
     RangeError.checkValueInInterval(
@@ -40,43 +40,44 @@ class ImageToolsService {
       maxMergeImages,
       'imageFiles.length',
     );
-    if (format != OutputFormat.png && format != OutputFormat.jpeg) {
-      throw ArgumentError.value(format, 'format');
-    }
-
-    final output = await workspace.allocate('merged', format.extension);
+    final pending = await workspace.allocate('merged', 'tmp');
+    File? output;
     var succeeded = false;
     try {
       final result = kIsWeb
-          ? await _mergeBrowser(sources, output, direction, format)
+          ? await _mergeBrowser(sources, pending, direction)
           : await compute(renderMerge, (
               inputs: [for (final file in sources) file.path],
-              output: output.path,
+              output: pending.path,
               direction: direction,
-              format: format,
             ));
+      output = await workspace.allocate(
+        'merged',
+        result.format.extensionFor(sources.first.uri.pathSegments.last),
+      );
+      await pending.rename(output.path);
       final item = ProcessedImageItem(
         originalFile: sources.first,
         sourceFiles: sources,
         originalSizeBytes: result.sourceBytes,
         processedFilePath: output.path,
         processedSizeBytes: await output.length(),
-        outputFormat: format == OutputFormat.jpeg ? 'JPEG' : 'PNG',
+        outputFormat: result.format.label,
         fileName: output.uri.pathSegments.last,
         dimensions: result.size,
       );
       succeeded = true;
       return item;
     } finally {
-      if (!succeeded) await workspace.discard(output.path);
+      await workspace.discard(pending.path);
+      if (!succeeded) await workspace.discard(output?.path);
     }
   }
 
-  Future<({PixelSize size, int sourceBytes})> _mergeBrowser(
+  Future<RasterResult> _mergeBrowser(
     List<File> sources,
     File output,
     MergeDirection direction,
-    OutputFormat format,
   ) async {
     final response = await workspace.worker.run([
       'merge',
@@ -85,7 +86,6 @@ class ImageToolsService {
           [file.readAsBytesSync(), file.uri.pathSegments.last],
       ],
       direction.index,
-      format.index,
     ]);
     if (response.first case final int index) {
       final issue = index < 0
@@ -100,6 +100,7 @@ class ImageToolsService {
     return (
       size: (width: response[3] as int, height: response[4] as int),
       sourceBytes: response[2] as int,
+      format: RasterFormat.values[response[5] as int],
     );
   }
 
@@ -249,6 +250,7 @@ class ImageToolsService {
         (response[2] as num).toDouble(),
       ),
       multipleFrames: response[3] as bool,
+      format: RasterFormat.values[response[4] as int],
     );
   }
 
@@ -257,7 +259,6 @@ class ImageToolsService {
     required int? width,
     required int? height,
     ResizeMode mode = ResizeMode.stretch,
-    bool jpeg = false,
     Color background = const Color(0xFFFFFFFF),
     String? originalName,
   }) async {
@@ -266,7 +267,6 @@ class ImageToolsService {
       imageFile,
       ResizeEdit(width, height, mode),
       originalName: originalName,
-      jpeg: jpeg,
       background: background,
     );
   }
@@ -301,7 +301,6 @@ class ImageToolsService {
     required double aspectRatio,
     required Color backgroundColor,
     bool circular = false,
-    bool jpeg = false,
     String? originalName,
     EditOrientation orientation = const EditOrientation(),
   }) async {
@@ -317,7 +316,6 @@ class ImageToolsService {
       originalName: originalName,
       orientation: orientation,
       circular: circular,
-      jpeg: jpeg,
       background: backgroundColor,
     );
   }
@@ -329,7 +327,6 @@ class ImageToolsService {
     required int width,
     required int height,
     bool circular = false,
-    bool jpeg = false,
     Color background = const Color(0xFFFFFFFF),
     String? originalName,
     EditOrientation orientation = const EditOrientation(),
@@ -346,7 +343,6 @@ class ImageToolsService {
       originalName: originalName,
       orientation: orientation,
       circular: circular,
-      jpeg: jpeg,
       background: background,
     );
   }
@@ -359,7 +355,6 @@ class ImageToolsService {
     imageFile,
     PassportPhotoEdit(crop),
     originalName: originalName,
-    jpeg: true,
   );
 
   Future<ProcessedImageItem?> roundCornersImage({
@@ -384,7 +379,6 @@ class ImageToolsService {
     RasterEdit edit,
     EditOrientation orientation, {
     required bool circular,
-    required bool jpeg,
     required int backgroundArgb,
   }) async {
     final response = await _runBrowserConversion([
@@ -396,12 +390,11 @@ class ImageToolsService {
       orientation.flipHorizontal,
       orientation.flipVertical,
       circular,
-      jpeg,
       backgroundArgb,
     ]);
     output.writeAsBytesSync(response[1] as Uint8List);
     return (
-      format: OutputFormat.values[response[2] as int],
+      format: RasterFormat.values[response[2] as int],
       size: (width: response[3] as int, height: response[4] as int),
       sourceBytes: response[5] as int,
     );
@@ -413,7 +406,6 @@ class ImageToolsService {
     EditOrientation orientation = const EditOrientation(),
     String? originalName,
     bool circular = false,
-    bool jpeg = false,
     Color background = const Color(0xFFFFFFFF),
   }) async {
     final pending = await workspace.allocate('edit', 'tmp');
@@ -428,7 +420,6 @@ class ImageToolsService {
               edit,
               orientation,
               circular: circular,
-              jpeg: jpeg,
               backgroundArgb: background.toARGB32(),
             )
           : await compute(renderRasterEdit, (
@@ -437,7 +428,6 @@ class ImageToolsService {
               edit: edit,
               orientation: orientation,
               circular: circular,
-              jpeg: jpeg,
               backgroundArgb: background.toARGB32(),
             ));
       final resize = edit is ResizeEdit;
@@ -448,7 +438,9 @@ class ImageToolsService {
         RoundedCornersEdit() => 'rounded',
         CropEdit() || PadEdit() => 'cropped',
       };
-      final extension = result.format.extension;
+      final extension = result.format.extensionFor(
+        source.uri.pathSegments.last,
+      );
       fileName = resize
           ? _reserveResizeName('${stem}_$suffix', extension)
           : '${stem}_$suffix.$extension';
@@ -461,7 +453,7 @@ class ImageToolsService {
         originalSizeBytes: result.sourceBytes,
         processedFilePath: output.path,
         processedSizeBytes: size,
-        outputFormat: result.format == OutputFormat.jpeg ? 'JPEG' : 'PNG',
+        outputFormat: result.format.label,
         fileName: fileName,
         dimensions: result.size,
       );

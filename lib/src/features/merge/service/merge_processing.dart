@@ -3,8 +3,7 @@ import 'dart:math' as math;
 
 import 'package:image/image.dart' as img;
 import 'package:imageeditor/src/core/image/image_dimensions.dart';
-import 'package:imageeditor/src/features/image_tools/model/edit_geometry.dart';
-import 'package:imageeditor/src/features/image_tools/model/output_format.dart';
+import 'package:imageeditor/src/features/image_tools/service/raster_format.dart';
 import 'package:imageeditor/src/features/image_tools/service/image_input.dart';
 import 'package:imageeditor/src/features/merge/model/merge_direction.dart';
 
@@ -17,14 +16,8 @@ class MergeInputIssue implements Exception {
   String get message => '$fileName\n${issue.message}';
 }
 
-({PixelSize size, int sourceBytes}) renderMerge(
-  ({
-    List<String> inputs,
-    String output,
-    MergeDirection direction,
-    OutputFormat format,
-  })
-  job,
+RasterResult renderMerge(
+  ({List<String> inputs, String output, MergeDirection direction}) job,
 ) {
   final vertical = job.direction == MergeDirection.vertical;
   final images = <img.Image>[];
@@ -32,8 +25,10 @@ class MergeInputIssue implements Exception {
   var height = 0;
   var sourceBytes = 0;
 
-  for (final path in job.inputs) {
-    final (image, length) = _readSource(path);
+  RasterFormat? format;
+  for (final (index, path) in job.inputs.indexed) {
+    final (image, length, sourceFormat) = _readSource(path, first: index == 0);
+    format ??= sourceFormat;
     width = vertical ? math.max(width, image.width) : width + image.width;
     height = vertical ? height + image.height : math.max(height, image.height);
     if (!isValidOutputSize(width, height)) {
@@ -66,20 +61,25 @@ class MergeInputIssue implements Exception {
     offset += vertical ? source.height : source.width;
   }
 
-  final bytes = switch (job.format) {
-    OutputFormat.png => img.encodePng(canvas),
-    OutputFormat.jpeg => img.encodeJpg(canvas, quality: 94),
-    _ => throw ArgumentError.value(job.format, 'format'),
-  };
-  if (bytes.isEmpty) throw ConversionInputIssue.encodingFailed;
-  File(job.output).writeAsBytesSync(bytes);
-  return (size: (width: width, height: height), sourceBytes: sourceBytes);
+  File(job.output).writeAsBytesSync(format!.encode(canvas));
+  return (
+    format: format,
+    size: (width: width, height: height),
+    sourceBytes: sourceBytes,
+  );
 }
 
-(img.Image, int) _readSource(String path) {
+(img.Image, int, RasterFormat?) _readSource(
+  String path, {
+  required bool first,
+}) {
   try {
     final (bytes, decoder, info) = readImageInput(path, forEditing: true);
-    return (decodeFirstEditFrame(decoder, info), bytes.length);
+    return (
+      decodeFirstEditFrame(decoder, info),
+      bytes.length,
+      first ? RasterFormat.fromDecoder(decoder) : null,
+    );
   } on ConversionInputIssue catch (issue) {
     throw MergeInputIssue(File(path).uri.pathSegments.last, issue);
   } on img.ImageException {

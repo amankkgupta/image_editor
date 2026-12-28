@@ -6,6 +6,7 @@ import 'package:imageeditor/src/core/storage/processing_file.dart';
 import 'package:imageeditor/src/features/collage/model/collage_layout.dart';
 import 'package:imageeditor/src/features/image_tools/model/edit_geometry.dart';
 import 'package:imageeditor/src/features/image_tools/service/image_input.dart';
+import 'package:imageeditor/src/features/image_tools/service/raster_format.dart';
 
 typedef CollageStyle = ({CollageSize size, CollageLayout layout});
 
@@ -32,7 +33,7 @@ Map<CollageStyle, Uint8List> renderCollageThumbnails(List<String> paths) {
   return canvases.map((style, canvas) => MapEntry(style, canvas.encode(82)));
 }
 
-({int sourceBytes, int outputBytes, PixelSize dimensions}) renderCollage(
+RasterResult renderCollage(
   ({List<String> paths, CollageStyle style, String output}) job,
 ) {
   final canvas = _CollageCanvas(
@@ -40,31 +41,35 @@ Map<CollageStyle, Uint8List> renderCollageThumbnails(List<String> paths) {
     job.paths.length,
     scale: collageExportScale,
   );
-  final sourceBytes = _fillCanvases(job.paths, [canvas]);
-  final bytes = canvas.encode(92);
-  File(job.output).writeAsBytesSync(bytes);
+  final (sourceBytes, format) = _fillCanvases(job.paths, [canvas]);
+  File(job.output).writeAsBytesSync(format!.encode(canvas.image, quality: 92));
   return (
     sourceBytes: sourceBytes,
-    outputBytes: bytes.length,
-    dimensions: (width: canvas.image.width, height: canvas.image.height),
+    format: format,
+    size: (width: canvas.image.width, height: canvas.image.height),
   );
 }
 
-int _fillCanvases(
+(int, RasterFormat?) _fillCanvases(
   List<String> paths,
   Iterable<_CollageCanvas> canvases, {
   bool thumbnails = false,
 }) {
   var totalBytes = 0;
+  RasterFormat? format;
   for (final (index, path) in paths.indexed) {
-    final (photo, bytes) = _readPhoto(path);
+    final (photo, bytes, sourceFormat) = _readPhoto(
+      path,
+      useFormat: !thumbnails && index == 0,
+    );
+    format ??= sourceFormat;
     totalBytes += bytes;
     final source = thumbnails ? _thumbnailSource(photo) : photo;
     for (final canvas in canvases) {
       canvas.paint(source, index);
     }
   }
-  return totalBytes;
+  return (totalBytes, format);
 }
 
 img.Image _thumbnailSource(img.Image photo) {
@@ -79,10 +84,17 @@ img.Image _thumbnailSource(img.Image photo) {
   );
 }
 
-(img.Image, int) _readPhoto(String path) {
+(img.Image, int, RasterFormat?) _readPhoto(
+  String path, {
+  required bool useFormat,
+}) {
   try {
     final (bytes, decoder, info) = readImageInput(path, forEditing: true);
-    return (decodeFirstEditFrame(decoder, info), bytes.length);
+    return (
+      decodeFirstEditFrame(decoder, info),
+      bytes.length,
+      useFormat ? RasterFormat.fromDecoder(decoder) : null,
+    );
   } on ConversionInputIssue catch (issue) {
     throw CollageInputIssue(File(path).uri.pathSegments.last, issue);
   } on img.ImageException {

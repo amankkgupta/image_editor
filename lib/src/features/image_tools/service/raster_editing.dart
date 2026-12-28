@@ -6,12 +6,11 @@ import 'package:image/image.dart' as img;
 import 'package:imageeditor/src/core/image/image_dimensions.dart';
 import 'package:imageeditor/src/features/image_tools/model/crop_preset.dart';
 import 'package:imageeditor/src/features/image_tools/model/edit_geometry.dart';
-import 'package:imageeditor/src/features/image_tools/model/output_format.dart';
+import 'package:imageeditor/src/features/image_tools/service/raster_format.dart';
 import 'package:imageeditor/src/features/image_tools/service/image_input.dart';
 import 'package:pdf/pdf.dart' show PdfJpegInfo;
 
-typedef EditSource = ({Size size, bool multipleFrames});
-typedef RasterResult = ({OutputFormat format, PixelSize size, int sourceBytes});
+typedef EditSource = ({Size size, bool multipleFrames, RasterFormat format});
 
 sealed class RasterEdit {
   const RasterEdit();
@@ -225,6 +224,7 @@ class PadEdit extends RasterEdit {
 
 EditSource inspectEditSource(String path) {
   final (bytes, decoder, info) = readImageInput(path, forEditing: true);
+  final format = RasterFormat.fromDecoder(decoder);
   if (decoder is img.JpegDecoder) {
     final rotated = PdfJpegInfo(bytes).orientation.index >= 4;
     return (
@@ -232,6 +232,7 @@ EditSource inspectEditSource(String path) {
           ? Size(info.height.toDouble(), info.width.toDouble())
           : Size(info.width.toDouble(), info.height.toDouble()),
       multipleFrames: false,
+      format: format,
     );
   }
   // Container entries can have dimensions of their own.
@@ -244,7 +245,7 @@ EditSource inspectEditSource(String path) {
     ),
     _ => _sizeOf(decodeFirstEditFrame(decoder, info)),
   };
-  return (size: size, multipleFrames: info.numFrames > 1);
+  return (size: size, multipleFrames: info.numFrames > 1, format: format);
 }
 
 RasterResult renderRasterEdit(
@@ -254,7 +255,6 @@ RasterResult renderRasterEdit(
     RasterEdit edit,
     EditOrientation orientation,
     bool circular,
-    bool jpeg,
     int backgroundArgb,
   })
   job,
@@ -273,10 +273,8 @@ RasterResult renderRasterEdit(
       if (edited.width != edited.height) throw ConversionInputIssue.invalidCrop;
       edited = _applyCircle(edited);
     }
-    final format = !job.jpeg && edited.hasAlpha
-        ? OutputFormat.png
-        : OutputFormat.jpeg;
-    if (format == OutputFormat.jpeg && edited.hasAlpha) {
+    final format = RasterFormat.fromDecoder(decoder);
+    if (format == RasterFormat.jpeg && edited.hasAlpha) {
       final opaque = _background((
         width: edited.width,
         height: edited.height,
@@ -284,10 +282,10 @@ RasterResult renderRasterEdit(
       img.compositeImage(opaque, edited);
       edited = opaque;
     }
-    final encoded = format == OutputFormat.png
-        ? img.encodePng(edited)
-        : img.encodeJpg(edited, quality: job.edit is ResizeEdit ? 92 : 94);
-    if (encoded.isEmpty) throw ConversionInputIssue.encodingFailed;
+    final encoded = format.encode(
+      edited,
+      quality: job.edit is ResizeEdit ? 92 : 94,
+    );
     File(job.output).writeAsBytesSync(encoded);
     return (
       format: format,

@@ -251,7 +251,11 @@ class _CollageScreenState extends State<CollageScreen>
           builder: (origin) => ImageResultCard(
             file: File(result.processedFilePath),
             fileName: result.fileName!,
-            details: [Text('${size.width} × ${size.height} px · JPEG')],
+            details: [
+              Text(
+                '${size.width} × ${size.height} px · ${result.outputFormat}',
+              ),
+            ],
             previewFit: BoxFit.contain,
             previewHeight: 360,
             savedCopyPath: result.savedCopyPath,

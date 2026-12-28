@@ -6,7 +6,7 @@ import 'package:imageeditor/src/features/image_tools/model/edit_geometry.dart';
 import 'package:imageeditor/src/features/image_tools/service/raster_editing.dart';
 import 'package:imageeditor/src/features/merge/model/merge_direction.dart';
 import 'package:imageeditor/src/features/merge/service/merge_processing.dart';
-import 'package:imageeditor/src/features/compressor/service/jpeg_processing.dart';
+import 'package:imageeditor/src/features/compressor/service/compression_processing.dart';
 import 'dart:js_interop';
 import 'dart:typed_data';
 
@@ -64,7 +64,6 @@ Future<void> _handle(web.MessageEvent event) async {
             inputs: paths,
             output: output.path,
             direction: MergeDirection.values[request[2] as int],
-            format: OutputFormat.values[request[3] as int],
           ));
           response = [
             null,
@@ -72,6 +71,7 @@ Future<void> _handle(web.MessageEvent event) async {
             result.sourceBytes,
             result.size.width,
             result.size.height,
+            result.format.index,
           ];
         case 'collage':
           final result = renderCollage((
@@ -86,8 +86,9 @@ Future<void> _handle(web.MessageEvent event) async {
             null,
             output.readAsBytesSync(),
             result.sourceBytes,
-            result.dimensions.width,
-            result.dimensions.height,
+            result.size.width,
+            result.size.height,
+            result.format.index,
           ];
         default:
           final thumbnails = renderCollageThumbnails(paths);
@@ -120,6 +121,7 @@ Future<void> _handle(web.MessageEvent event) async {
           result.size.width,
           result.size.height,
           result.multipleFrames,
+          result.format.index,
         ];
       } else if (request[0] == 'edit') {
         final result = renderRasterEdit((
@@ -132,8 +134,7 @@ Future<void> _handle(web.MessageEvent event) async {
             flipVertical: request[6] as bool,
           ),
           circular: request[7] as bool,
-          jpeg: request[8] as bool,
-          backgroundArgb: request[9] as int,
+          backgroundArgb: request[8] as int,
         ));
         response = [
           null,
@@ -148,11 +149,16 @@ Future<void> _handle(web.MessageEvent event) async {
         response = preview == null
             ? [-1]
             : [null, encodeCompressionPreview(preview)];
-      } else if (request[0] == 'compressionDimensions') {
-        final dimensions = readCompressionDimensions(source.path);
-        response = dimensions == null
+      } else if (request[0] == 'compressionInfo') {
+        final info = readCompressionInfo(source.path);
+        response = info == null
             ? [-1]
-            : [null, dimensions.$1, dimensions.$2];
+            : [
+                null,
+                info.dimensions.$1,
+                info.dimensions.$2,
+                info.format?.index,
+              ];
       } else if (request[0] == 'scoreCompression') {
         final result = evaluateCompression((
           candidatePath: source.path,
@@ -169,9 +175,10 @@ Future<void> _handle(web.MessageEvent event) async {
                 result.quality.averageSsim,
                 result.quality.passingBlockFraction,
                 result.quality.meanRgbError,
+                result.format?.index,
               ];
-      } else if (request[0] == 'smartJpeg') {
-        final encoded = encodeSmartJpeg((
+      } else if (request[0] == 'smartImage') {
+        final encoded = encodeSmartImage((
           input: source.path,
           output: output.path,
           quality: request[3] as int,
@@ -180,25 +187,25 @@ Future<void> _handle(web.MessageEvent event) async {
               : (request[4] as int, request[5] as int),
         ));
         response = encoded ? [null, output.readAsBytesSync()] : [-1];
-      } else if (request[0] == 'targetJpeg') {
-        final result = encodeTargetJpeg((
+      } else if (request[0] == 'targetImage') {
+        final result = encodeTargetImage((
           input: source.path,
           output: output.path,
           targetBytes: request[3] as int,
         ));
-        final quality = result.quality;
-        response = quality == null
+        response = result == null
             ? [-1]
             : [
                 null,
                 output.readAsBytesSync(),
-                result.originalDimensions!.$1,
-                result.originalDimensions!.$2,
-                result.outputDimensions!.$1,
-                result.outputDimensions!.$2,
-                quality.averageSsim,
-                quality.passingBlockFraction,
-                quality.meanRgbError,
+                result.originalDimensions.$1,
+                result.originalDimensions.$2,
+                result.outputDimensions.$1,
+                result.outputDimensions.$2,
+                result.quality.averageSsim,
+                result.quality.passingBlockFraction,
+                result.quality.meanRgbError,
+                result.format.index,
               ];
       } else if (request[0] == 'preparePdf') {
         final page = preparePdfImage((input: source.path, output: output.path));

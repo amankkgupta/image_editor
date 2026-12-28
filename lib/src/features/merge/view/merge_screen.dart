@@ -5,7 +5,6 @@ import 'package:imageeditor/src/core/storage/processing_file.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:imageeditor/src/app.dart';
-import 'package:imageeditor/src/features/image_tools/model/output_format.dart';
 import 'package:imageeditor/src/features/image_tools/model/processed_image_item.dart';
 import 'package:imageeditor/src/features/image_tools/service/image_tools_service.dart';
 import 'package:imageeditor/src/features/image_tools/view/tool_action_state.dart';
@@ -27,7 +26,6 @@ class _MergeScreenState extends State<MergeScreen>
 
   final _images = <File>[];
   var _direction = MergeDirection.vertical;
-  var _format = OutputFormat.png;
   ProcessedImageItem? _result;
   String? _mergeIssue;
   bool _isMerging = false;
@@ -70,7 +68,6 @@ class _MergeScreenState extends State<MergeScreen>
       final result = await _service.mergeImages(
         imageFiles: _images,
         direction: _direction,
-        format: _format,
       );
       if (mounted) setState(() => _result = result);
     } on MergeInputIssue catch (error) {
@@ -194,28 +191,7 @@ class _MergeScreenState extends State<MergeScreen>
                           }),
                   ),
                   const SizedBox(height: 12),
-                  DropdownButtonFormField<OutputFormat>(
-                    initialValue: _format,
-                    decoration: const InputDecoration(
-                      labelText: 'Output format',
-                    ),
-                    items: const [
-                      DropdownMenuItem(
-                        value: OutputFormat.png,
-                        child: Text('PNG'),
-                      ),
-                      DropdownMenuItem(
-                        value: OutputFormat.jpeg,
-                        child: Text('JPEG'),
-                      ),
-                    ],
-                    onChanged: isBusy
-                        ? null
-                        : (format) {
-                            if (format == null) return;
-                            setState(() => _format = format);
-                          },
-                  ),
+                  if (count > 0) const Text('Uses the first image’s format.'),
                   const SizedBox(height: 12),
                   Text(
                     '$count ${count == 1 ? 'image' : 'images'} selected',

@@ -4,13 +4,15 @@ Open **Compress** from Home, select up to 20 images, then choose **Smart compres
 
 ## Smart compression
 
-Each candidate is encoded as JPEG from the original, with orientation corrected and EXIF removed. Smart prefers native encoding and uses Dart as a fallback. Once a reference preview is available, the search runs all three attempts.
+Each candidate uses the source format, with orientation corrected and EXIF removed. For JPEG, Smart prefers native encoding and uses Dart as a fallback. The JPEG search runs all three attempts when a reference preview is available.
 
 | Attempt | JPEG quality | Dimensions |
 | --- | --- | --- |
 | 1 | 80 | Original |
 | 2 | 65 if attempt 1 passes, otherwise 90 | Original |
 | 3 | 80 if resizing. At original size, use 55 if both pass, 72 if only attempt 1 passes, 85 if only attempt 2 passes, or 95 if both fail. | Resize proportionally to a 1280 px longest edge only if the source exceeds 1280 px and the best eligible result so far saves less than 50%. Otherwise use original dimensions. |
+
+For PNG and other formats without a quality search, Smart tries the original dimensions first and may resize to a 1280 px longest edge using the same savings threshold. Animated images are copied with all frames intact.
 
 A candidate passes when it decodes at the expected dimensions and meets all three thresholds on matched previews capped at 512 px on the longest edge:
 
@@ -26,11 +28,11 @@ The entered limit applies to each image independently. Target size uses decimal 
 
 A readable original at or below the limit is staged as a byte-identical copy, preserving the format, dimensions, and metadata. The result shows **Already within limit**. When Dart cannot read the original, the native codec provides a temporary JPEG to verify readability and obtain the dimensions.
 
-Larger originals are encoded as JPEG in the worker isolate. The search tries quality 35 at the original dimensions, then makes up to four proportionate resize attempts at that quality. Each resize starts from the decoded original and uses a scale of 0.9 × √(limit ÷ measured bytes), clamped to 0.10–0.80. Resizing stops at 1 × 1.
+Larger originals are encoded in their source format in the worker isolate. The search tries the original dimensions, then makes up to four proportional resize attempts. JPEG tries quality 35 for these probes. PNG uses lossless encoding at each size. Each resize starts from the decoded original and uses a scale of 0.9 × √(limit ÷ measured bytes), clamped to 0.10–0.80. Resizing stops at 1 × 1.
 
-At the first dimensions that fit, the search tries quality 65. If it fits, the search tries 95 and probes 80 if 95 exceeds the limit. If 65 exceeds the limit, the search makes up to two binary search probes between 35 and 65. The highest tested quality that fits wins. If every regular candidate exceeds the limit, the search tries a 1 × 1 JPEG at quality 1. The search uses at most eight JPEG encodes per image. Native conversion can add one encode for a format Dart cannot decode.
+For JPEG, the search tries quality 65 at the first dimensions that fit. If it fits, the search tries 95 and probes 80 if 95 exceeds the limit. If 65 exceeds the limit, the search makes up to two binary search probes between 35 and 65. The highest tested quality that fits wins. If every regular candidate exceeds the limit, the search tries a 1 × 1 image in the source format, using quality 1 for JPEG. Animated files and formats without an encoder can only be copied when already within the limit.
 
-The worker writes only the winning JPEG. It checks the winner once against the same three quality thresholds as Smart compression, using matched previews with a longest edge of at most 512 px. A JPEG below the thresholds shows **Visible quality loss may occur at this size** beside its dimensions and remains saveable and shareable. The service checks the staged file size before publishing a result. Unreadable or oversized outputs fail, and the workspace discards files from failed attempts.
+The worker writes only the winning image. It checks the winner once against the same three quality thresholds as Smart compression, using matched previews with a longest edge of at most 512 px. An image below the thresholds shows **Visible quality loss may occur at this size** beside its dimensions and remains saveable and shareable. The service checks the staged file size before publishing a result. Unreadable or oversized outputs fail, and the workspace discards files from failed attempts.
 
 ## Code and checks
 

@@ -106,8 +106,11 @@ void main() {
   test(
     'target compression keeps full dimensions when quality 35 fits',
     () async {
+      final image = img.decodePng(source.readAsBytesSync())!;
+      final jpeg = File('${directory.path}/source.jpeg')
+        ..writeAsBytesSync(img.encodeJpg(image, quality: 100));
       final result = await compressor.compressImage(
-        imageFile: source,
+        imageFile: jpeg,
         mode: CompressionMode.targetSize,
         targetBytes: 50000,
       );
@@ -115,6 +118,11 @@ void main() {
       expect(result!.keptOriginal, isFalse);
       expect(result.originalSizeBytes, greaterThan(50000));
       expect(result.compressedSizeBytes, lessThanOrEqualTo(50000));
+      expect(result.outputExtension, 'jpeg');
+      expect(
+        img.decodeJpg(File(result.savedFilePath).readAsBytesSync()),
+        isNotNull,
+      );
       expect(result.originalDimensions, (320, 200));
       expect(result.outputDimensions, (320, 200));
       expect(result.targetSizeQuality, isNotNull);
@@ -122,7 +130,7 @@ void main() {
   );
 
   test(
-    'target compression resizes proportionally and verifies the cap',
+    'target compression resizes PNG proportionally and verifies the cap',
     () async {
       final result = await compressor.compressImage(
         imageFile: source,
@@ -135,7 +143,8 @@ void main() {
         await File(result.savedFilePath).length(),
         result.compressedSizeBytes,
       );
-      final decoded = img.decodeJpg(
+      expect(result.outputExtension, 'png');
+      final decoded = img.decodePng(
         await File(result.savedFilePath).readAsBytes(),
       )!;
       expect(decoded.width / decoded.height, closeTo(320 / 200, 0.1));
@@ -276,8 +285,8 @@ void main() {
       final image = img.Image(width: 64, height: 64);
       img.fill(image, color: img.ColorRgb8(130, 130, 130));
       final original = await File(
-        '${directory.path}/original.png',
-      ).writeAsBytes(img.encodePng(image, level: 0));
+        '${directory.path}/original.jpg',
+      ).writeAsBytes([...img.encodeJpg(image), ...List.filled(300, 0)]);
 
       final matchingJpeg = img.encodeJpg(image);
       img.fill(image, color: img.ColorRgb8(50, 50, 50));
@@ -373,6 +382,48 @@ void main() {
     )!;
     expect((decoded.width, decoded.height), (100, 160));
     expect(decoded.exif.isEmpty, isTrue);
+  });
+
+  for (final mode in CompressionMode.values) {
+    test(
+      '$mode compresses a transparent PNG with a misleading extension',
+      () async {
+        final image = img.Image(width: 64, height: 48, numChannels: 4)
+          ..clear(img.ColorRgba8(20, 40, 60, 128));
+        final input = File('${directory.path}/alpha.jpg')
+          ..writeAsBytesSync(img.encodePng(image, level: 0));
+        final result = (await compressor.compressImage(
+          imageFile: input,
+          mode: mode,
+          targetBytes: mode == CompressionMode.targetSize ? 800 : null,
+        ))!;
+        expect(result.keptOriginal, isFalse);
+        expect(result.outputExtension, 'png');
+        expect(result.savedFilePath, endsWith('.png'));
+        final output = img.decodePng(
+          File(result.savedFilePath).readAsBytesSync(),
+        )!;
+        expect((output.width, output.height), (64, 48));
+        expect(output.getPixel(0, 0).a, 128);
+      },
+    );
+  }
+
+  test('smart compression retains every frame of an animated GIF', () async {
+    final image = img.Image(width: 16, height: 16)
+      ..addFrame(
+        img.Image(width: 16, height: 16)..clear(img.ColorRgb8(255, 0, 0)),
+      );
+    final bytes = img.encodeGif(image);
+    final source = File('${directory.path}/animated.gif')
+      ..writeAsBytesSync(bytes);
+    final result = (await compressor.compressImage(
+      imageFile: source,
+      mode: CompressionMode.smart,
+    ))!;
+    expect(result.keptOriginal, isTrue);
+    expect(result.outputExtension, 'gif');
+    expect(File(result.savedFilePath).readAsBytesSync(), bytes);
   });
 
   test(

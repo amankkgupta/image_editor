@@ -6,7 +6,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:imageeditor/src/app.dart';
 import 'package:imageeditor/src/core/storage/image_workspace.dart';
-import 'package:imageeditor/src/features/image_tools/model/output_format.dart';
 import 'package:imageeditor/src/features/image_tools/service/image_tools_service.dart';
 import 'package:imageeditor/src/features/image_tools/view/tool_result_widgets.dart';
 import 'package:imageeditor/src/features/merge/model/merge_direction.dart';
@@ -66,7 +65,6 @@ void main() {
       final result = await service.mergeImages(
         imageFiles: [red, blue],
         direction: MergeDirection.vertical,
-        format: OutputFormat.png,
       );
       expect(result.dimensions, (width: 40, height: 60));
       expect(result.fileName, endsWith('.png'));
@@ -86,22 +84,28 @@ void main() {
     },
   );
 
-  test('horizontal merge writes JPEG in the requested order', () async {
-    final result = await service.mergeImages(
-      imageFiles: [blue, red],
-      direction: MergeDirection.horizontal,
-      format: OutputFormat.jpeg,
-    );
-    expect(result.sourceFiles, [blue, red]);
-    expect(result.fileName, endsWith('.jpg'));
-    final image = img.decodeJpg(
-      File(result.processedFilePath).readAsBytesSync(),
-    )!;
-    expect((image.width, image.height), (60, 40));
-    expect(image.getPixel(20, 20).b, greaterThan(240));
-    expect(image.getPixel(50, 20).r, greaterThan(240));
-    expect(rgbAt(image, 20, 2), (255, 255, 255));
-  });
+  test(
+    'horizontal merge uses the first image’s format in a mixed batch',
+    () async {
+      final blueJpeg = File('${directory.path}/blue.jpg')
+        ..writeAsBytesSync(
+          img.encodeJpg(img.decodePng(blue.readAsBytesSync())!),
+        );
+      final result = await service.mergeImages(
+        imageFiles: [blueJpeg, red],
+        direction: MergeDirection.horizontal,
+      );
+      expect(result.sourceFiles, [blueJpeg, red]);
+      expect(result.fileName, endsWith('.jpg'));
+      final image = img.decodeJpg(
+        File(result.processedFilePath).readAsBytesSync(),
+      )!;
+      expect((image.width, image.height), (60, 40));
+      expect(image.getPixel(20, 20).b, greaterThan(240));
+      expect(image.getPixel(50, 20).r, greaterThan(240));
+      expect(rgbAt(image, 20, 2), (255, 255, 255));
+    },
+  );
 
   test(
     'merge uses displayed orientation and the first animation frame',
@@ -122,15 +126,14 @@ void main() {
       final result = await service.mergeImages(
         imageFiles: [photo, animated],
         direction: MergeDirection.horizontal,
-        format: OutputFormat.png,
       );
-      final image = img.decodePng(
+      final image = img.decodeJpg(
         File(result.processedFilePath).readAsBytesSync(),
       )!;
       expect((image.width, image.height), (44, 18));
       expect(image.getPixel(11, 17).r, greaterThan(240));
-      expect(rgbAt(image, 12, 3), (255, 255, 255));
-      expect(rgbAt(image, 12, 4), (0, 255, 0));
+      expect(rgbAt(image, 12, 3).$1, greaterThan(240));
+      expect(image.getPixel(20, 7).g, greaterThan(240));
     },
   );
 
@@ -139,7 +142,6 @@ void main() {
     Future<void> merge(List<File> files) => service.mergeImages(
       imageFiles: files,
       direction: MergeDirection.horizontal,
-      format: OutputFormat.png,
     );
 
     await expectLater(
@@ -228,28 +230,24 @@ void main() {
     );
 
     await tester.tap(find.text('Horizontal'));
-    await tester.tap(find.text('PNG'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('JPEG').last);
-    await tester.pumpAndSettle();
     await tester.runAsync(() => tester.tap(merge));
-    await waitFor(tester, find.text('60 × 40 px · JPEG'));
+    await waitFor(tester, find.text('60 × 40 px · PNG'));
     expect(find.byType(ImageResultCard), findsOneWidget);
 
     await tester.runAsync(() => tester.tap(find.text('Save')));
     await waitFor(tester, find.textContaining('Saved to:'));
     await tester.runAsync(() => tester.tap(find.text('Share')));
     await tester.pumpAndSettle();
-    expect(savedFiles.single, endsWith('.jpg'));
+    expect(savedFiles.single, endsWith('.png'));
     final shared = File(sharedFiles.single);
     expect(shared.uri.pathSegments.last, savedFiles.single);
-    final image = img.decodeJpg(shared.readAsBytesSync())!;
+    final image = img.decodePng(shared.readAsBytesSync())!;
     expect(image.getPixel(20, 20).b, greaterThan(240));
 
     await tester.runAsync(() => tester.tap(find.byTooltip('Back')));
     await tester.pumpAndSettle();
     expect(find.text('2 images selected'), findsOneWidget);
-    expect(find.text('JPEG'), findsOneWidget);
+    expect(find.text('Uses the first image’s format.'), findsOneWidget);
     final direction = tester.widget<SegmentedButton<MergeDirection>>(
       find.byType(SegmentedButton<MergeDirection>),
     );

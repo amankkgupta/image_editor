@@ -142,6 +142,7 @@ class PublicFileSaver {
       'gif' => 'image/gif',
       'webp' => 'image/webp',
       'bmp' => 'image/bmp',
+      'tif' || 'tiff' => 'image/tiff',
       'heic' => 'image/heic',
       'heif' => 'image/heif',
       _ => 'application/octet-stream',

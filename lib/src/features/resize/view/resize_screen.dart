@@ -12,7 +12,6 @@ import 'package:imageeditor/src/core/storage/image_workspace.dart';
 import 'package:imageeditor/src/features/image_tools/model/edit_geometry.dart';
 import 'package:imageeditor/src/features/image_tools/model/processed_image_item.dart';
 import 'package:imageeditor/src/features/image_tools/service/image_tools_service.dart';
-import 'package:imageeditor/src/features/image_tools/view/edit_output_controls.dart';
 import 'package:imageeditor/src/features/image_tools/view/tool_action_state.dart';
 import 'package:imageeditor/src/features/image_tools/view/tool_result_widgets.dart';
 import 'package:imageeditor/src/features/image_tools/view/tool_selection_widgets.dart';
@@ -45,8 +44,6 @@ class _ResizeScreenState extends State<ResizeScreen>
   List<_ImageFailure> _failures = [];
   String? _statusMessage;
   ResizeMode _mode = ResizeMode.fit;
-  bool _jpeg = false;
-  Color _background = Colors.white;
   int? _completedCount;
 
   int? get _width => int.tryParse(_widthController.text);
@@ -144,8 +141,6 @@ class _ResizeScreenState extends State<ResizeScreen>
               width: width,
               height: height,
               mode: _mode,
-              jpeg: _jpeg,
-              background: _background,
               originalName: image.name,
             );
             if (result == null) {
@@ -303,17 +298,6 @@ class _ResizeScreenState extends State<ResizeScreen>
                 _completedCount == null ? 'Resize images' : 'Resizing...',
               ),
             ),
-          ),
-          const SizedBox(height: 12),
-          EditOutputControls(
-            jpeg: _jpeg,
-            background: _background,
-            onFormatChanged: isBusy
-                ? null
-                : (value) => setState(() => _jpeg = value),
-            onBackgroundChanged: isBusy
-                ? null
-                : (value) => setState(() => _background = value),
           ),
         ],
       ),

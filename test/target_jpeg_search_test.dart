@@ -2,7 +2,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
-import 'package:imageeditor/src/features/compressor/service/target_jpeg_search.dart';
+import 'package:imageeditor/src/features/compressor/service/target_image_search.dart';
 
 void main() {
   test(
@@ -11,7 +11,7 @@ void main() {
       final original = img.Image(width: 100, height: 50);
       final probes = <(img.Image, int)>[];
       final sizes = [120, 120, 120, 120, 90, 95, 120, 100];
-      final result = fitTargetJpeg(original, 100, (image, quality) {
+      final result = fitTargetImage(original, 100, (image, quality) {
         probes.add((image, quality));
         return Uint8List(sizes[probes.length - 1])..[0] = quality;
       });
@@ -38,7 +38,7 @@ void main() {
   test('quality search stops after two probes below a failed quality 65', () {
     final original = img.Image(width: 8, height: 8);
     final qualities = <int>[];
-    final result = fitTargetJpeg(original, 100, (image, quality) {
+    final result = fitTargetImage(original, 100, (image, quality) {
       expect(image, same(original));
       qualities.add(quality);
       return Uint8List(quality <= 50 ? 100 : 101)..[0] = quality;
@@ -51,7 +51,7 @@ void main() {
   test('tries the 1×1 fallback after four unsuccessful resizes', () {
     final original = img.Image(width: 100, height: 50);
     final probes = <(int, int, int)>[];
-    final result = fitTargetJpeg(original, 100, (image, quality) {
+    final result = fitTargetImage(original, 100, (image, quality) {
       probes.add((image.width, image.height, quality));
       return Uint8List(quality == 1 ? 100 : 120);
     });
@@ -69,7 +69,7 @@ void main() {
   test('stops resizing when it reaches 1×1 and rejects an impossible cap', () {
     final original = img.Image(width: 2, height: 2);
     final probes = <(int, int, int)>[];
-    final result = fitTargetJpeg(original, 1, (image, quality) {
+    final result = fitTargetImage(original, 1, (image, quality) {
       probes.add((image.width, image.height, quality));
       return Uint8List(120);
     });

@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:image/image.dart' as img;
 import 'package:imageeditor/src/features/compressor/model/compression_quality.dart';
+import 'package:imageeditor/src/features/image_tools/service/raster_format.dart';
 import 'package:pdf/pdf.dart' show PdfJpegInfo;
 
 export 'package:imageeditor/src/features/compressor/model/compression_quality.dart';
@@ -20,6 +21,8 @@ class CompressionPreview {
     required this.rgb,
     required this.hasAlpha,
     required this.hasMirroredOrientation,
+    this.format,
+    this.animated = false,
   });
 
   final (int, int) dimensions;
@@ -28,47 +31,67 @@ class CompressionPreview {
   final Uint8List rgb;
   final bool hasAlpha;
   final bool hasMirroredOrientation;
+  final RasterFormat? format;
+  final bool animated;
 }
 
 typedef _DecodedPreview = ({
   img.Image upright,
   (int, int) dimensions,
   int orientation,
+  RasterFormat? format,
+  bool animated,
 });
 
 /// Read a bounded preview in a worker. JPEG's scaled decoder avoids allocating
 /// the full decoded photograph just to compare it at screen size.
 CompressionPreview? readCompressionPreview(String path) {
   try {
-    final decoded = _decodePreview(path);
+    final decoded = _decodePreview(File(path).readAsBytesSync());
     if (decoded == null) return null;
-    return _preview(decoded.upright, decoded.dimensions, decoded.orientation);
+    return _preview(
+      decoded.upright,
+      decoded.dimensions,
+      decoded.orientation,
+      format: decoded.format,
+      animated: decoded.animated,
+    );
   } catch (_) {
     return null;
   }
 }
 
-/// Verify an exact copy decodes and return its upright dimensions.
-(int, int)? readCompressionDimensions(String path) {
+typedef CompressionInfo = ({(int, int) dimensions, RasterFormat? format});
+
+CompressionInfo? readCompressionInfo(String path) {
   try {
-    return _decodePreview(path)?.dimensions;
+    final decoded = _decodePreview(File(path).readAsBytesSync());
+    if (decoded == null) return null;
+    return (dimensions: decoded.dimensions, format: decoded.format);
   } catch (_) {
     return null;
   }
 }
 
-_DecodedPreview? _decodePreview(String path) {
-  final bytes = File(path).readAsBytesSync();
+_DecodedPreview? _decodePreview(Uint8List bytes) {
   final decoder = img.findDecoderForData(bytes);
   if (decoder is img.JpegDecoder) return _decodeJpegPreview(bytes);
-  final decoded = decoder?.decode(bytes, frame: 0);
+  final info = decoder?.startDecode(bytes);
+  if (decoder == null || info == null) return null;
+  final decoded = decoder.decodeFrame(0);
   if (decoded == null) return null;
   final orientation = decoded.exif.imageIfd.orientation ?? 1;
   final upright = orientation == 1 ? decoded : img.bakeOrientation(decoded);
+  final animated = info.numFrames > 1;
+  final dimensions = animated && (info is img.GifInfo || info is img.WebPInfo)
+      ? (info.width, info.height)
+      : (upright.width, upright.height);
   return (
     upright: upright,
-    dimensions: (upright.width, upright.height),
+    dimensions: dimensions,
     orientation: orientation,
+    format: RasterFormat.forCodec(decoder.format),
+    animated: animated,
   );
 }
 
@@ -89,14 +112,22 @@ _DecodedPreview? _decodeJpegPreview(Uint8List bytes) {
   final upright = img.JpegDecoder(scale: scale).decode(bytes, frame: 0);
   return upright == null
       ? null
-      : (upright: upright, dimensions: dimensions, orientation: orientation);
+      : (
+          upright: upright,
+          dimensions: dimensions,
+          orientation: orientation,
+          format: RasterFormat.jpeg,
+          animated: false,
+        );
 }
 
 CompressionPreview _preview(
   img.Image upright,
   (int, int) dimensions,
-  int orientation,
-) {
+  int orientation, {
+  RasterFormat? format,
+  bool animated = false,
+}) {
   final (width, height) = dimensions;
   final ratio = math.min(1.0, compressionPreviewEdge / math.max(width, height));
   final previewWidth = math.max(1, (width * ratio).round());
@@ -109,6 +140,8 @@ CompressionPreview _preview(
     rgb: _rgbOnWhite(preview),
     hasAlpha: upright.hasAlpha,
     hasMirroredOrientation: const {2, 4, 5, 7}.contains(orientation),
+    format: format,
+    animated: animated,
   );
 }
 
@@ -124,8 +157,7 @@ img.Image _resize(img.Image image, int width, int height) {
   );
 }
 
-// JPEG has no alpha. Compare the visible result against the same white
-// background used by the Dart JPEG encoder.
+// Compare both previews over a consistent background.
 Uint8List _rgbOnWhite(img.Image image) {
   if (image.format == img.Format.uint8 &&
       image.numChannels == 3 &&
@@ -159,25 +191,32 @@ typedef QualityComparison = ({
   String candidatePath,
 });
 
+typedef CompressionEvaluation = ({
+  CompressionQuality quality,
+  (int, int) dimensions,
+  RasterFormat? format,
+});
+
 /// Decode and score the candidate in the same worker, returning just its
 /// dimensions and scores instead of another pixel buffer.
-({CompressionQuality quality, (int, int) dimensions})? evaluateCompression(
-  QualityComparison request,
-) {
+CompressionEvaluation? evaluateCompression(QualityComparison request) {
   final candidate = readCompressionPreview(request.candidatePath);
   if (candidate == null) return null;
   return (
     quality: _comparePreviews(request.reference, candidate),
     dimensions: candidate.dimensions,
+    format: candidate.format,
   );
 }
 
-/// Score the winning JPEG using the already decoded, upright source.
-({CompressionQuality quality, (int, int) dimensions})?
-evaluateTargetCompression(img.Image source, Uint8List jpeg) {
+/// Score the winning image using the already decoded, upright source.
+CompressionEvaluation? evaluateTargetCompression(
+  img.Image source,
+  Uint8List bytes,
+) {
   final _DecodedPreview? decoded;
   try {
-    decoded = _decodeJpegPreview(jpeg);
+    decoded = _decodePreview(bytes);
   } catch (_) {
     return null;
   }
@@ -191,6 +230,7 @@ evaluateTargetCompression(img.Image source, Uint8List jpeg) {
   return (
     quality: _comparePreviews(reference, candidate),
     dimensions: candidate.dimensions,
+    format: decoded.format,
   );
 }
 
@@ -303,6 +343,8 @@ List<Object?> encodeCompressionPreview(CompressionPreview preview) => [
   preview.rgb,
   preview.hasAlpha,
   preview.hasMirroredOrientation,
+  preview.format?.index,
+  preview.animated,
 ];
 
 CompressionPreview decodeCompressionPreview(List<Object?> data) =>
@@ -313,4 +355,6 @@ CompressionPreview decodeCompressionPreview(List<Object?> data) =>
       rgb: data[4] as Uint8List,
       hasAlpha: data[5] as bool,
       hasMirroredOrientation: data[6] as bool,
+      format: data[7] == null ? null : RasterFormat.values[data[7] as int],
+      animated: data[8] as bool,
     );

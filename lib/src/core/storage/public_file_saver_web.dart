@@ -53,6 +53,8 @@ class PublicFileSaver {
         'png' => 'image/png',
         'gif' => 'image/gif',
         'webp' => 'image/webp',
+        'bmp' => 'image/bmp',
+        'tif' || 'tiff' => 'image/tiff',
         'pdf' => 'application/pdf',
         _ => 'application/octet-stream',
       };

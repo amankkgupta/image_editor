@@ -399,7 +399,7 @@ void main() {
   );
 
   test(
-    'edits preserve PNG alpha and flatten only explicit JPEG output',
+    'edits preserve PNG alpha and use a background for circular JPEGs',
     () async {
       final raster = img.Image(width: 40, height: 24, numChannels: 4);
       final transparent = await File(
@@ -436,20 +436,55 @@ void main() {
       expect(padded.getPixel(20, 0).r, 255);
       expect(padded.getPixel(20, 20).a, 0);
 
-      final jpeg = await pixels(
-        await service.resizeImage(
-          imageFile: transparent,
-          width: 20,
-          height: 12,
-          jpeg: true,
-          background: const Color(0xFFFF0000),
-        ),
+      final jpegSource = File('${directory.path}/logo.jpeg')
+        ..writeAsBytesSync(img.encodeJpg(img.Image(width: 40, height: 24)));
+      final result = await service.cropImageByBounds(
+        imageFile: jpegSource,
+        x: 0,
+        y: 0,
+        width: 24,
+        height: 24,
+        circular: true,
+        background: const Color(0xFFFF0000),
       );
+      expect(result!.fileName, 'logo_cropped.jpeg');
+      final jpeg = img.decodeJpg(
+        File(result.processedFilePath).readAsBytesSync(),
+      )!;
       expect(jpeg.hasAlpha, isFalse);
-      expect(jpeg.getPixel(5, 5).r, greaterThan(240));
-      expect(jpeg.getPixel(5, 5).g, lessThan(10));
+      expect(jpeg.getPixel(0, 0).r, greaterThan(240));
+      expect(jpeg.getPixel(0, 0).g, lessThan(10));
     },
   );
+
+  test('resizing and rounding WebP retain the format and alpha', () async {
+    final image = img.Image(width: 40, height: 24, numChannels: 4)
+      ..clear(img.ColorRgba8(20, 40, 60, 128));
+    final file = File('${directory.path}/photo.webp')
+      ..writeAsBytesSync(img.encodeWebP(image));
+    final resized = (await service.resizeImage(
+      imageFile: file,
+      width: 20,
+      height: 12,
+    ))!;
+    expect(resized.fileName, 'photo_20x12.webp');
+    final resizedPixels = img.decodeWebP(
+      File(resized.processedFilePath).readAsBytesSync(),
+    )!;
+    expect((resizedPixels.width, resizedPixels.height), (20, 12));
+    expect(resizedPixels.getPixel(5, 5).a, 128);
+
+    final rounded = (await service.roundCornersImage(
+      imageFile: file,
+      radiusFraction: 0.5,
+    ))!;
+    expect(rounded.fileName, 'photo_rounded.webp');
+    final roundedPixels = img.decodeWebP(
+      File(rounded.processedFilePath).readAsBytesSync(),
+    )!;
+    expect(roundedPixels.getPixel(0, 0).a, 0);
+    expect(roundedPixels.getPixel(20, 12).a, 128);
+  });
 
   test('resize fit, fill and stretch keep their output contracts', () async {
     final stripes = img.Image(width: 120, height: 80);
@@ -644,7 +679,7 @@ void main() {
   }
 
   test(
-    'passport JPEG honors crop position and flattens transparency to white',
+    'passport PNG honors crop position and flattens transparency to white',
     () async {
       final photo = img.Image(width: 160, height: 100, numChannels: 4);
       for (final pixel in photo) {
@@ -652,12 +687,14 @@ void main() {
       }
       final file = File('${directory.path}/photo.png')
         ..writeAsBytesSync(img.encodePng(photo));
-      final output = await pixels(
-        await service.generatePassportPhoto(
-          imageFile: file,
-          crop: const Rect.fromLTWH(80, 10, 70, 90),
-        ),
+      final result = await service.generatePassportPhoto(
+        imageFile: file,
+        crop: const Rect.fromLTWH(80, 10, 70, 90),
       );
+      expect(result.fileName, 'photo_passport.png');
+      final output = img.decodePng(
+        File(result.processedFilePath).readAsBytesSync(),
+      )!;
       final center = output.getPixel(315, 405);
       expect([center.r, center.g, center.b], [255, 255, 255]);
       await expectLater(

@@ -11,7 +11,9 @@ import 'package:imageeditor/src/core/storage/public_file_saver.dart';
 import 'package:imageeditor/src/features/compressor/model/compression_mode.dart';
 import 'package:imageeditor/src/features/compressor/model/compression_result.dart';
 import 'package:imageeditor/src/features/compressor/service/compression_quality.dart';
-import 'jpeg_processing.dart';
+import 'package:imageeditor/src/features/image_tools/service/raster_format.dart';
+
+import 'compression_processing.dart';
 
 class ImageCompressorService {
   ImageCompressorService({ImageWorkspace? workspace})
@@ -48,21 +50,19 @@ class ImageCompressorService {
     File source,
     int originalBytes,
   ) async {
-    var reference = await _readPreview(source);
-    var originalDimensions = reference?.dimensions;
-    // Dart cannot decode some platform-supported originals, such as HEIC.
-    // Make a small, upright reference through the native codec for those files.
-    if (reference == null) {
-      reference = await _readNativeReference(
-        source,
-        readCompressionPreview,
-        dimensions: (compressionPreviewEdge, compressionPreviewEdge),
-      );
-      if (reference == null) return null;
+    final reference = await _readPreview(source);
+    final format = reference?.format;
+    final extension = _sourceExtension(source, format);
+    if (reference == null || format == null || reference.animated) {
+      final dimensions =
+          reference?.dimensions ?? (await _readNativeInfo(source))?.dimensions;
+      if (dimensions == null) return null;
+      return _keepOriginal(source, originalBytes, extension, dimensions);
     }
 
-    // The Dart encoder composites alpha on white, matching the reference.
-    var useNative = !reference.hasAlpha && !reference.hasMirroredOrientation;
+    final originalDimensions = reference.dimensions;
+    final adjustableQuality = format == RasterFormat.jpeg;
+    var useNative = adjustableQuality && !reference.hasMirroredOrientation;
     File? bestFile;
     (int, int)? bestDimensions;
     var bestBytes = originalBytes;
@@ -71,8 +71,9 @@ class ImageCompressorService {
     var firstPassed = false;
     var completed = false;
     try {
-      for (var attempt = 0; attempt < 3; attempt++) {
-        final candidate = await workspace.allocate('compressed', 'jpg');
+      final maxAttempts = adjustableQuality ? 3 : 2;
+      for (var attempt = 0; attempt < maxAttempts; attempt++) {
+        final candidate = await workspace.allocate('compressed', extension);
         try {
           if (useNative) {
             useNative = await _nativeEncode(
@@ -98,16 +99,15 @@ class ImageCompressorService {
                   candidatePath: candidate.path,
                 ))
               : null;
-          if (resizeTo == null) originalDimensions ??= evaluation?.dimensions;
           final expectedDimensions = resizeTo ?? originalDimensions;
           final passed =
               evaluation != null &&
-              expectedDimensions != null &&
               _matchesDimensions(
                 evaluation.dimensions,
                 expectedDimensions,
                 resizeTo != null,
               ) &&
+              evaluation.format == format &&
               evaluation.quality.passes;
 
           if (passed && bytes < bestBytes) {
@@ -117,13 +117,16 @@ class ImageCompressorService {
             bestDimensions = evaluation.dimensions;
           }
 
-          if (attempt == 0) {
+          if (!adjustableQuality) {
+            if (attempt > 0 || bestBytes * 2 <= originalBytes) break;
+            resizeTo = _smartResizeDimensions(originalDimensions);
+            if (resizeTo == null) break;
+          } else if (attempt == 0) {
             firstPassed = passed;
             quality = passed ? 65 : 90;
           } else if (attempt == 1) {
-            final dimensions = originalDimensions;
-            if (dimensions != null && bestBytes * 2 > originalBytes) {
-              resizeTo = _smartResizeDimensions(dimensions);
+            if (bestBytes * 2 > originalBytes) {
+              resizeTo = _smartResizeDimensions(originalDimensions);
             }
             quality = switch ((resizeTo != null, firstPassed, passed)) {
               (true, _, _) => 80,
@@ -140,16 +143,11 @@ class ImageCompressorService {
 
       final winner = bestFile;
       if (winner == null) {
-        final original = await workspace.stage(source, 'original');
-        completed = true;
-        return CompressionResult(
-          savedFilePath: original.path,
-          originalSizeBytes: originalBytes,
-          compressedSizeBytes: originalBytes,
-          outputExtension: ImageWorkspace.extensionOf(original.path),
-          originalDimensions: originalDimensions,
-          outputDimensions: originalDimensions,
-          keptOriginal: true,
+        return await _keepOriginal(
+          source,
+          originalBytes,
+          extension,
+          originalDimensions,
         );
       }
       completed = true;
@@ -157,7 +155,7 @@ class ImageCompressorService {
         savedFilePath: winner.path,
         originalSizeBytes: originalBytes,
         compressedSizeBytes: bestBytes,
-        outputExtension: 'jpg',
+        outputExtension: extension,
         originalDimensions: originalDimensions,
         outputDimensions: bestDimensions,
       );
@@ -194,78 +192,84 @@ class ImageCompressorService {
     int targetBytes,
   ) async {
     if (originalBytes <= targetBytes) {
-      return _copyWithinTarget(source, originalBytes, targetBytes);
+      return _copyWithinTarget(source, originalBytes);
     }
 
-    final output = await workspace.allocate('compressed', 'jpg');
+    final pending = await workspace.allocate('compressed', 'tmp');
+    File? output;
     var succeeded = false;
     try {
-      var result = await _runTargetEncoder((
+      final result = await _runTargetEncoder((
         input: source.path,
-        output: output.path,
+        output: pending.path,
         targetBytes: targetBytes,
       ));
-      if (result.outcome == JpegOutcome.unsupported) {
-        final nativeFile = await workspace.allocate('native_input', 'jpg');
-        try {
-          if (!await _nativeEncode(source, nativeFile, numberOfRetries: 1)) {
-            return null;
-          }
-          result = await _runTargetEncoder((
-            input: nativeFile.path,
-            output: output.path,
-            targetBytes: targetBytes,
-          ));
-        } finally {
-          await workspace.discard(nativeFile.path);
-        }
-      }
-      if (result.outcome != JpegOutcome.success) return null;
-      final size = await output.length();
+      if (result == null) return null;
+      final size = await pending.length();
       if (size == 0 || size > targetBytes) return null;
 
+      final extension = _sourceExtension(source, result.format);
+      output = await workspace.allocate('compressed', extension);
+      await pending.rename(output.path);
       succeeded = true;
       return CompressionResult(
         savedFilePath: output.path,
         originalSizeBytes: originalBytes,
         compressedSizeBytes: size,
-        outputExtension: 'jpg',
+        outputExtension: extension,
         originalDimensions: result.originalDimensions,
         outputDimensions: result.outputDimensions,
         targetSizeQuality: result.quality,
       );
     } finally {
-      if (!succeeded) await workspace.discard(output.path);
+      await workspace.discard(pending.path);
+      if (!succeeded) await workspace.discard(output?.path);
     }
   }
 
   Future<CompressionResult?> _copyWithinTarget(
     File source,
     int originalBytes,
-    int targetBytes,
   ) async {
-    final output = await workspace.stage(source, 'original');
+    final info = await _readInfo(source);
+    final dimensions =
+        info?.dimensions ?? (await _readNativeInfo(source))?.dimensions;
+    if (dimensions == null) return null;
+    return _keepOriginal(
+      source,
+      originalBytes,
+      _sourceExtension(source, info?.format),
+      dimensions,
+    );
+  }
+
+  String _sourceExtension(File source, RasterFormat? format) =>
+      format?.extensionFor(source.uri.pathSegments.last) ??
+      ImageWorkspace.extensionOf(source.path);
+
+  Future<CompressionResult?> _keepOriginal(
+    File source,
+    int originalBytes,
+    String extension,
+    (int, int) dimensions,
+  ) async {
+    final matchesName = source.uri.pathSegments.last.toLowerCase().endsWith(
+      '.$extension',
+    );
+    final output = matchesName
+        ? await workspace.stage(source, 'original')
+        : await workspace.allocate('original', extension);
     var succeeded = false;
     try {
+      if (!matchesName) await source.copy(output.path);
       final size = await output.length();
-      if (size != originalBytes || size > targetBytes) return null;
-
-      final dimensions =
-          await _readDimensions(output) ??
-          // Keep the native reference at source dimensions for the result label.
-          await _readNativeReference(
-            output,
-            readCompressionDimensions,
-            numberOfRetries: 1,
-          );
-      if (dimensions == null) return null;
-
+      if (size != originalBytes) return null;
       succeeded = true;
       return CompressionResult(
         savedFilePath: output.path,
         originalSizeBytes: originalBytes,
         compressedSizeBytes: size,
-        outputExtension: ImageWorkspace.extensionOf(output.path),
+        outputExtension: extension,
         originalDimensions: dimensions,
         outputDimensions: dimensions,
         keptOriginal: true,
@@ -275,25 +279,16 @@ class ImageCompressorService {
     }
   }
 
-  Future<T?> _readNativeReference<T>(
-    File source,
-    T? Function(String) read, {
-    (int, int)? dimensions,
-    int numberOfRetries = 5,
-  }) async {
-    final previewFile = await workspace.allocate('reference', 'jpg');
+  Future<CompressionInfo?> _readNativeInfo(File source) async {
+    if (kIsWeb) return null;
+    // The native codec can verify originals such as HEIC that Dart cannot read.
+    final preview = await workspace.allocate('reference', 'jpg');
     try {
-      if (!await _nativeEncode(
-        source,
-        previewFile,
-        dimensions: dimensions,
-        numberOfRetries: numberOfRetries,
-      )) {
+      if (!await _nativeEncode(source, preview, numberOfRetries: 1))
         return null;
-      }
-      return await compute(read, previewFile.path);
+      return await compute(readCompressionInfo, preview.path);
     } finally {
-      await workspace.discard(previewFile.path);
+      await workspace.discard(preview.path);
     }
   }
 
@@ -308,18 +303,23 @@ class ImageCompressorService {
     return decodeCompressionPreview((response[1] as List).cast<Object?>());
   }
 
-  Future<(int, int)?> _readDimensions(File source) async {
-    if (!kIsWeb) return compute(readCompressionDimensions, source.path);
+  Future<CompressionInfo?> _readInfo(File source) async {
+    if (!kIsWeb) return compute(readCompressionInfo, source.path);
     final response = await workspace.worker.run([
-      'compressionDimensions',
+      'compressionInfo',
       source.readAsBytesSync(),
       'source',
     ]);
     if (response.length < 2) return null;
-    return (response[1] as int, response[2] as int);
+    return (
+      dimensions: (response[1] as int, response[2] as int),
+      format: response[3] == null
+          ? null
+          : RasterFormat.values[response[3] as int],
+    );
   }
 
-  Future<({CompressionQuality quality, (int, int) dimensions})?> _scorePreview(
+  Future<CompressionEvaluation?> _scorePreview(
     QualityComparison request,
   ) async {
     if (!kIsWeb) return compute(evaluateCompression, request);
@@ -337,13 +337,16 @@ class ImageCompressorService {
         passingBlockFraction: (response[4] as num).toDouble(),
         meanRgbError: (response[5] as num).toDouble(),
       ),
+      format: response[6] == null
+          ? null
+          : RasterFormat.values[response[6] as int],
     );
   }
 
-  Future<bool> _runSmartEncoder(SmartJpegRequest request) async {
-    if (!kIsWeb) return compute(encodeSmartJpeg, request);
+  Future<bool> _runSmartEncoder(SmartCompressionRequest request) async {
+    if (!kIsWeb) return compute(encodeSmartImage, request);
     final response = await workspace.worker.run([
-      'smartJpeg',
+      'smartImage',
       File(request.input).readAsBytesSync(),
       'source',
       request.quality,
@@ -355,27 +358,19 @@ class ImageCompressorService {
     return true;
   }
 
-  Future<TargetJpegResult> _runTargetEncoder(
+  Future<TargetCompressionResult?> _runTargetEncoder(
     ({String input, String output, int targetBytes}) request,
   ) async {
-    if (!kIsWeb) return compute(encodeTargetJpeg, request);
+    if (!kIsWeb) return compute(encodeTargetImage, request);
     final response = await workspace.worker.run([
-      'targetJpeg',
+      'targetImage',
       File(request.input).readAsBytesSync(),
       'source',
       request.targetBytes,
     ]);
-    if (response.length < 2) {
-      return (
-        outcome: JpegOutcome.impossible,
-        originalDimensions: null,
-        outputDimensions: null,
-        quality: null,
-      );
-    }
+    if (response.length < 2) return null;
     File(request.output).writeAsBytesSync(response[1] as Uint8List);
     return (
-      outcome: JpegOutcome.success,
       originalDimensions: (response[2] as int, response[3] as int),
       outputDimensions: (response[4] as int, response[5] as int),
       quality: CompressionQuality(
@@ -383,6 +378,7 @@ class ImageCompressorService {
         passingBlockFraction: (response[7] as num).toDouble(),
         meanRgbError: (response[8] as num).toDouble(),
       ),
+      format: RasterFormat.values[response[9] as int],
     );
   }
 

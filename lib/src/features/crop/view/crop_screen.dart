@@ -11,7 +11,8 @@ import 'package:imageeditor/src/features/image_tools/model/crop_preset.dart';
 import 'package:imageeditor/src/features/image_tools/model/edit_geometry.dart';
 import 'package:imageeditor/src/features/image_tools/model/processed_image_item.dart';
 import 'package:imageeditor/src/features/image_tools/service/image_tools_service.dart';
-import 'package:imageeditor/src/features/image_tools/view/edit_output_controls.dart';
+import 'package:imageeditor/src/features/image_tools/service/raster_format.dart';
+import 'package:imageeditor/src/features/image_tools/view/edit_background_control.dart';
 import 'package:imageeditor/src/features/image_tools/view/tool_action_state.dart';
 import 'package:imageeditor/src/features/image_tools/view/tool_result_widgets.dart';
 import 'package:imageeditor/src/features/image_tools/view/tool_selection_widgets.dart';
@@ -43,7 +44,6 @@ class _CropScreenState extends State<CropScreen>
   ProcessedImageItem? _result;
   String? _statusMessage;
   bool _pad = false;
-  bool _jpeg = false;
   Color _background = Colors.white;
 
   String get _imageLabel =>
@@ -97,7 +97,6 @@ class _CropScreenState extends State<CropScreen>
           aspectRatio: _preset.aspectRatio!,
           backgroundColor: _background,
           circular: _preset.isCircular,
-          jpeg: _jpeg,
           originalName: selection.name,
           orientation: _orientation,
         );
@@ -110,7 +109,6 @@ class _CropScreenState extends State<CropScreen>
           width: crop.width,
           height: crop.height,
           circular: _preset.isCircular,
-          jpeg: _jpeg,
           background: _background,
           originalName: selection.name,
           orientation: _orientation,
@@ -290,7 +288,7 @@ class _CropScreenState extends State<CropScreen>
           const SizedBox(height: 16),
           EmptyImageSelection(
             message: widget._passport
-                ? 'Choose a photo for a $passportPhotoWidth × $passportPhotoHeight px JPG.'
+                ? 'Choose a photo for a $passportPhotoWidth × $passportPhotoHeight px image.'
                 : 'Choose one image to start cropping',
           ),
         ],
@@ -350,7 +348,7 @@ class _CropScreenState extends State<CropScreen>
         children: [
           Text(
             widget._passport
-                ? '${pixelSizeLabel(size)} · JPG'
+                ? '${pixelSizeLabel(size)} · ${_selection!.source.format.label}'
                 : padding == null
                 ? 'Output ${pixelSizeLabel(size)}'
                 : 'Canvas ${pixelSizeLabel(size)} · Image ${pixelSizeLabel(padding.content)}',
@@ -494,15 +492,14 @@ class _CropScreenState extends State<CropScreen>
               }),
         child: const Text('Use full image'),
       ),
-    EditOutputControls(
-      jpeg: _jpeg,
-      background: _background,
-      showPaddingBackground: _pad,
-      onFormatChanged: isBusy ? null : (value) => setState(() => _jpeg = value),
-      onBackgroundChanged: isBusy
-          ? null
-          : (value) => setState(() => _background = value),
-    ),
+    if (_pad ||
+        (_preset.isCircular && _selection!.source.format == RasterFormat.jpeg))
+      EditBackgroundControl(
+        background: _background,
+        onBackgroundChanged: isBusy
+            ? null
+            : (value) => setState(() => _background = value),
+      ),
   ];
 
   Widget _buildPreview(
@@ -542,7 +539,8 @@ class _CropScreenState extends State<CropScreen>
               ),
             ),
           );
-          final image = _jpeg || widget._passport
+          final opaque = selection.source.format == RasterFormat.jpeg;
+          final image = widget._passport
               ? ColoredBox(color: _background, child: preview)
               : preview;
           if (padding != null) {
@@ -577,7 +575,7 @@ class _CropScreenState extends State<CropScreen>
                   rect: frame,
                   child: _preset.isCircular
                       ? ColoredBox(
-                          color: _jpeg ? _background : Colors.transparent,
+                          color: opaque ? _background : Colors.transparent,
                           child: ClipOval(child: fitted),
                         )
                       : fitted,

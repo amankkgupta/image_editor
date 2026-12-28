@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:image/image.dart' as img;
 import 'package:imageeditor/src/features/image_tools/model/output_format.dart';
 import 'package:imageeditor/src/features/image_tools/service/image_input.dart';
+import 'package:imageeditor/src/features/image_tools/service/raster_format.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 
@@ -33,7 +34,7 @@ bool convertRaster(({String input, String output, OutputFormat format}) job) {
     bytes = switch (job.format) {
       OutputFormat.jpeg => img.encodeJpg(image, quality: 94),
       OutputFormat.png => img.encodePng(image),
-      OutputFormat.gif => _encodeGif(image),
+      OutputFormat.gif => encodeGifWithTransparency(image),
       OutputFormat.pdf => throw ArgumentError('Expected an image format'),
     };
   } on img.ImageException {
@@ -112,48 +113,6 @@ bool convertRaster(({String input, String output, OutputFormat format}) job) {
       ..textData = null;
   }
   return (upright, bytes.length);
-}
-
-Uint8List _encodeGif(img.Image image) {
-  final encoder = img.GifEncoder(repeat: image.loopCount.clamp(0, 65535));
-  for (final frame in image.frames) {
-    encoder.addFrame(
-      _gifFrame(frame),
-      duration: image.hasAnimation ? frame.frameDuration ~/ 10 : null,
-    );
-  }
-  return encoder.finish()!;
-}
-
-img.Image _gifFrame(img.Image frame) {
-  if (!frame.hasAlpha || !frame.any((pixel) => pixel.aNormalized < 0.5)) {
-    return frame;
-  }
-  final rgba = frame.convert(
-    format: img.Format.uint8,
-    numChannels: 4,
-    noAnimation: true,
-  );
-  final quantizer = img.OctreeQuantizer(rgba, numberOfColors: 255);
-  final indexed = img.ditherImage(rgba, quantizer: quantizer);
-  final colors = quantizer.palette;
-  final transparent = colors.numColors;
-  final palette = img.PaletteUint8(transparent + 1, 4);
-  for (var index = 0; index < transparent; index++) {
-    palette.setRgba(
-      index,
-      colors.getRed(index),
-      colors.getGreen(index),
-      colors.getBlue(index),
-      255,
-    );
-  }
-  palette.setRgba(transparent, 0, 0, 0, 0);
-  indexed.palette = palette;
-  for (final pixel in rgba) {
-    if (pixel.a < 128) indexed.setPixelIndex(pixel.x, pixel.y, transparent);
-  }
-  return indexed;
 }
 
 Future<bool> writeImagePdf(

@@ -3,21 +3,24 @@ import 'dart:typed_data';
 
 import 'package:image/image.dart' as img;
 
-typedef TargetJpegEncoder = Uint8List Function(img.Image image, int quality);
+typedef TargetImageEncoder = Uint8List Function(img.Image image, int quality);
 
 /// Finds the highest tested quality that fits at the first usable dimensions.
 /// There are up to five dimension probes, followed by up to three quality
 /// probes or a single 1×1 fallback.
-Uint8List? fitTargetJpeg(
+Uint8List? fitTargetImage(
   img.Image original,
   int targetBytes,
-  TargetJpegEncoder encode,
-) {
+  TargetImageEncoder encode, {
+  bool refineQuality = true,
+}) {
   var image = original;
   for (var resizeCount = 0; ; resizeCount++) {
     final candidate = encode(image, 35);
     if (candidate.lengthInBytes <= targetBytes) {
-      return _refineQuality(image, targetBytes, candidate, encode);
+      return refineQuality
+          ? _refineQuality(image, targetBytes, candidate, encode)
+          : candidate;
     }
     if (resizeCount == 4 || (image.width == 1 && image.height == 1)) break;
 
@@ -41,7 +44,7 @@ Uint8List _refineQuality(
   img.Image image,
   int targetBytes,
   Uint8List best,
-  TargetJpegEncoder encode,
+  TargetImageEncoder encode,
 ) {
   var candidate = encode(image, 65);
   if (candidate.lengthInBytes <= targetBytes) {

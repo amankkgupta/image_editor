@@ -92,7 +92,7 @@ void main() {
     }
   });
 
-  test('renders photo-filled thumbnails and JPEGs in both sizes', () async {
+  test('renders photo-filled thumbnails and PNGs in both sizes', () async {
     final thumbnails = await service.buildThumbnails([red, blue]);
     expect(thumbnails, hasLength(6));
     for (final size in CollageSize.values) {
@@ -103,15 +103,15 @@ void main() {
       final style = (size: size, layout: CollageLayout.grid);
       final result = await service.createCollage([red, blue], style);
       expect(result.dimensions, (width: 1080, height: size.height * 4));
-      expect(result.fileName, endsWith('.jpg'));
-      final jpeg = img.decodeJpg(
+      expect(result.fileName, endsWith('.png'));
+      final png = img.decodePng(
         File(result.processedFilePath).readAsBytesSync(),
       )!;
-      expect((jpeg.width, jpeg.height), (1080, size.height * 4));
-      expect(jpeg.getPixel(40, jpeg.height ~/ 2).r, greaterThan(240));
-      expect(jpeg.getPixel(40, jpeg.height ~/ 2).g, lessThan(15));
-      expect(jpeg.getPixel(800, jpeg.height ~/ 2).b, greaterThan(240));
-      final border = jpeg.getPixel(2, 2);
+      expect((png.width, png.height), (1080, size.height * 4));
+      expect(png.getPixel(40, png.height ~/ 2).r, greaterThan(240));
+      expect(png.getPixel(40, png.height ~/ 2).g, lessThan(15));
+      expect(png.getPixel(800, png.height ~/ 2).b, greaterThan(240));
+      final border = png.getPixel(2, 2);
       expect([border.r, border.g, border.b], everyElement(greaterThan(240)));
     }
   });
@@ -209,13 +209,13 @@ void main() {
     await tester.ensureVisible(find.text('Featured'));
     await tester.pumpAndSettle();
     await tester.runAsync(() => tester.tap(find.text('Featured')));
-    await waitFor(tester, find.text('1080 × 1920 px · JPEG'));
+    await waitFor(tester, find.text('1080 × 1920 px · PNG'));
 
     await tester.ensureVisible(find.text('Share'));
     await tester.pumpAndSettle();
     await tester.runAsync(() => tester.tap(find.text('Share')));
     await tester.pumpAndSettle();
-    expect(sharedFile, endsWith('.jpg'));
+    expect(sharedFile, endsWith('.png'));
 
     await tester.runAsync(() => tester.tap(find.text('Save')));
     await waitFor(tester, find.textContaining('Saved to:'));
